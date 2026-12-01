@@ -17,7 +17,18 @@ mod update;
 use eframe::egui;
 use std::path::PathBuf;
 
+/// Held while CAN Bench runs, so the Windows installer can wait for it to quit before replacing it.
+#[cfg(windows)]
+fn hold_running_mutex() {
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = "CanBench.Running".encode_utf16().chain(std::iter::once(0)).collect();
+    // never closed: Windows releases it when the process ends
+    let _ = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
+
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
+    hold_running_mutex();
     update::init();
     let args: Vec<String> = std::env::args().collect();
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);

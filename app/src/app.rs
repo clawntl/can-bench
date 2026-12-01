@@ -391,7 +391,7 @@ impl App {
         self.upd.status = Some(("Checking GitHub for a new version…".into(), false));
     }
 
-    fn poll_upd(&mut self, ctx: &egui::Context) {
+    fn poll_upd(&mut self) {
         let Some(rx) = &self.upd.rx else { return };
         let mut evs = Vec::new();
         while let Ok(e) = rx.try_recv() {
@@ -421,8 +421,9 @@ impl App {
                     self.upd.rx = None;
                 }
                 update::Ev::QuitForInstaller => {
+                    // the installer waits for this process to end, replaces it and starts the new one
                     self.close();
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    std::process::exit(0);
                 }
                 update::Ev::Failed(e) => {
                     self.upd.installing = false;
@@ -1036,7 +1037,7 @@ impl eframe::App for App {
         self.poll_link();
         self.poll_fw();
         self.poll_dev();
-        self.poll_upd(&ctx);
+        self.poll_upd();
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.stop_periodic();

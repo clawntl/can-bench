@@ -1,5 +1,5 @@
 ; Inno Setup script for the CAN Bench Windows installer.
-; Built by the release workflow:  ISCC /DAppVersion=0.2.0 /DSourceDir=<folder with can-bench.exe> /DOutputDir=<dist> can-bench.iss
+; Built by CI (build.yml):  ISCC /DAppVersion=0.2.0 /DSourceDir=<folder with can-bench.exe> /DOutputDir=<dist> can-bench.iss
 ; Installs per user by default (no admin rights needed), so in-app updates can run without UAC;
 ; the setup offers "install for all users" as well.
 
@@ -26,7 +26,7 @@ DefaultDirName={autopf}\CAN Bench
 DefaultGroupName=CAN Bench
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=commandline dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -34,7 +34,8 @@ OutputDir={#OutputDir}
 OutputBaseFilename=can-bench-{#AppVersion}-windows-x64-setup
 UninstallDisplayIcon={app}\can-bench.exe
 UninstallDisplayName=CAN Bench
-CloseApplications=yes
+; force: a silent update must not stop to ask about files in use
+CloseApplications=force
 RestartApplications=no
 Compression=lzma2/max
 SolidCompression=yes
@@ -52,12 +53,30 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SourceDir}\can-bench.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\profiles\*"; DestDir: "{app}\profiles"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{autoprograms}\CAN Bench"; Filename: "{app}\can-bench.exe"
 Name: "{autodesktop}\CAN Bench"; Filename: "{app}\can-bench.exe"; Tasks: desktopicon
+
+[Code]
+// CAN Bench starts this installer to update itself and quits straight away. Wait until it is
+// really gone (it holds the mutex below while running), so can-bench.exe is not in use when it
+// is replaced; a silent install that finds it in use gives up, and nothing starts again.
+function InitializeSetup(): Boolean;
+var
+  Waited: Integer;
+begin
+  Waited := 0;
+  while CheckForMutexes('CanBench.Running') and (Waited < 20000) do
+  begin
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
+  Result := True;
+end;
 
 [Run]
 ; no "skipifsilent": after an in-app update (silent setup) CAN Bench starts again by itself

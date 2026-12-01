@@ -1,22 +1,58 @@
-# Builds and tests CAN Bench on Windows, Linux and macOS for every push and pull request.
-# Releases (tag v*) are made by release.yml.
 name: Build
 
+# Every push and pull request: test and build for Windows, Linux (portable and Arch package) and
+# macOS, including the Windows installer.
+#
+# Releasing: Actions tab -> Release -> Run workflow. That raises the version, commits it to main
+# and runs this workflow with the new commit, which then publishes the release (notes from
+# CHANGELOG.md). Ordinary pushes never publish anything.
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build and release
+        type: string
+        required: true
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - id: v
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -n1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          release=false
+          # only when called by the Release workflow (which passes the commit to release)
+          if [[ -n "${{ inputs.ref }}" ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+              echo "::notice::v$version is already released."
+            else
+              echo "v$version has no release yet: this run publishes it."
+              release=true
+            fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: version
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -38,15 +74,19 @@ jobs:
       run:
         shell: bash
         working-directory: app
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      # One cache per target, shared with release.yml (tag runs can read main's caches).
-      # Only main saves, so pull requests don't push main's cache out of the 10 GB limit.
+      # One cache per target. Only main saves it, so branches and pull requests (which can read
+      # main's caches) don't push it out of the 10 GB limit.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
@@ -61,32 +101,31 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev
 
       - name: Test
-        # the x86_64 macOS build is cross-compiled on an Apple Silicon runner, so its tests cannot run
+        # --release: shares the compiled dependencies with the build below.
+        # The x86_64 macOS build is cross-compiled on an Apple Silicon runner, so its tests can't run.
         if: matrix.target != 'x86_64-apple-darwin'
-        # --release: tests and the release build below share one set of compiled dependencies
-        run: cargo test --release --target ${{ matrix.target }}
+        run: cargo test --release --locked --target ${{ matrix.target }}
 
-      - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
+      # Asset names matter: the in-app updater (app/src/update.rs) picks files by how they end.
       - name: Package
-        id: pkg
         run: |
-          VERSION="dev-${GITHUB_SHA::7}"
           NAME="can-bench-${VERSION}-${{ matrix.name }}"
           OUT="$GITHUB_WORKSPACE/dist"
           mkdir -p "$OUT/$NAME"
           BIN="target/${{ matrix.target }}/release/can-bench"
           case "${{ runner.os }}" in
             Windows)
-              cp "$BIN.exe" "$OUT/$NAME/"
-              cp ../README.md "$OUT/$NAME/"
-              (cd "$OUT" && 7z a -tzip "$NAME.zip" "$NAME" > /dev/null)
-              echo "file=dist/$NAME.zip" >> "$GITHUB_OUTPUT" ;;
+              cp "$BIN.exe" ../README.md ../CHANGELOG.md ../LICENSE "$OUT/$NAME/"
+              cp -r ../profiles "$OUT/$NAME/"
+              (cd "$OUT" && 7z a -tzip "$NAME.zip" "$NAME" > /dev/null) ;;
             Linux)
-              cp "$BIN" ../README.md ../packaging/linux/99-can-bench.rules "$OUT/$NAME/"
-              tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME"
-              echo "file=dist/$NAME.tar.gz" >> "$GITHUB_OUTPUT" ;;
+              cp "$BIN" ../README.md ../CHANGELOG.md ../LICENSE ../packaging/linux/99-can-bench.rules \
+                 ../packaging/linux/can-bench.desktop ../packaging/linux/can-bench.svg "$OUT/$NAME/"
+              cp -r ../profiles "$OUT/$NAME/"
+              tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME" ;;
             macOS)
               APP="$OUT/$NAME/CAN Bench.app"
               mkdir -p "$APP/Contents/MacOS"
@@ -94,51 +133,117 @@ jobs:
               sed "s/@VERSION@/${VERSION}/" ../packaging/macos/Info.plist > "$APP/Contents/Info.plist"
               # ad-hoc signature: required to run on Apple Silicon (not a Developer ID / notarisation)
               codesign --force --deep --sign - "$APP"
-              cp ../README.md "$OUT/$NAME/"
-              (cd "$OUT" && ditto -c -k --keepParent "$NAME" "$NAME.zip")
-              echo "file=dist/$NAME.zip" >> "$GITHUB_OUTPUT" ;;
+              cp ../README.md ../CHANGELOG.md ../LICENSE "$OUT/$NAME/"
+              cp -r ../profiles "$OUT/$NAME/"
+              (cd "$OUT" && ditto -c -k --keepParent "$NAME" "$NAME.zip") ;;
           esac
+          rm -rf "${OUT:?}/$NAME"
+          ls -l "$OUT"
+
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: packaging/windows
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          & $iscc /Q "/DAppVersion=$env:VERSION" `
+            "/DSourceDir=$env:GITHUB_WORKSPACE\app\target\x86_64-pc-windows-msvc\release" `
+            "/DOutputDir=$env:GITHUB_WORKSPACE\dist" can-bench.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Get-ChildItem $env:GITHUB_WORKSPACE\dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: can-bench-${{ matrix.name }}
-          path: ${{ steps.pkg.outputs.file }}
+          path: dist/*
           if-no-files-found: error
 
-  # Checks that the Arch package still builds, and keeps its cache warm for release.yml.
   arch:
     name: arch-x86_64
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: version
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
-      - uses: actions/cache@v4
-        with:
-          path: /var/cache/pacman/pkg
-          key: arch-pacman-${{ github.run_id }}
-          restore-keys: arch-pacman-
-      - name: Build tools
+      - name: Install build tools
         run: |
           pacman -Syu --noconfirm --needed git rust systemd-libs libxkbcommon libxkbcommon-x11 wayland \
             libglvnd libx11 libxcursor libxrandr libxi hicolor-icon-theme
-          useradd -m builder
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      # Keep compiled dependencies between runs (like rust-cache does for the other jobs):
+      # cargo's downloads and makepkg's build folder.
+      - name: Rust version
+        id: rust
+        run: echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: |
-            /home/builder/.cargo/registry
-            /home/builder/.cargo/git
-            /home/builder/cargo-target
-          key: arch-cargo-${{ hashFiles('app/Cargo.lock') }}
-          restore-keys: arch-cargo-
+            .ci-cargo/registry
+            .ci-cargo/git
+            packaging/arch/src/target
+          key: arch-${{ steps.rust.outputs.version }}-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: arch-${{ steps.rust.outputs.version }}-
       - name: makepkg
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)
-          mkdir -p /build /home/builder/cargo-target
-          git archive --format=tar.gz --prefix="can-bench-$VERSION/" -o "/build/can-bench-$VERSION-src.tar.gz" HEAD
-          sed -e "s/^pkgver=.*/pkgver=$VERSION/" packaging/arch/PKGBUILD > /build/PKGBUILD
-          cp packaging/arch/can-bench.install /build/
-          chown -R builder /build /home/builder
-          su builder -c "cd /build && CARGO_TARGET_DIR=/home/builder/cargo-target makepkg --noconfirm --cleanbuild"
-          ls -l /build/*.pkg.tar.zst
+          useradd -m builder
+          mkdir -p .ci-cargo packaging/arch/src
+          chown -R builder: .
+          # --noextract keeps src/ (and the cached build in it); the PKGBUILD builds the
+          # checked-out repository, so there is nothing to extract anyway.
+          su builder -c "cd packaging/arch && CARGO_HOME='$PWD/.ci-cargo' makepkg --noconfirm --nodeps --nocheck --noextract"
+      - name: Install it (checks the package is well-formed)
+        run: pacman -U --noconfirm packaging/arch/can-bench-*.pkg.tar.zst && pacman -Ql can-bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: can-bench-arch
+          path: packaging/arch/can-bench-*.pkg.tar.zst
+          if-no-files-found: error
+
+  release:
+    needs: [version, build, arch]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          # the CHANGELOG.md section for this version: from its "## v..." heading to the next
+          awk -v v="v$v" '/^## / { if (on) exit; on = ($2 == v); next } on' CHANGELOG.md > notes.md || true
+          grep -q '[^[:space:]]' notes.md || echo "See the commits since the last release." > notes.md
+          cat >> notes.md <<'NOTES'
+
+          ### Downloads
+
+          | File | For |
+          | --- | --- |
+          | `can-bench-*-windows-x64-setup.exe` | Windows installer: Start menu entry, uninstaller, no admin rights needed |
+          | `can-bench-*-windows-x64.zip` | Windows, portable |
+          | `can-bench-*-x86_64.pkg.tar.zst` | Arch / CachyOS: `sudo pacman -U` it (includes the udev rules) |
+          | `can-bench-*-linux-x64.tar.gz` | Other Linux: unpack, install `99-can-bench.rules` to `/etc/udev/rules.d/` |
+          | `can-bench-*-macos-arm64.zip` / `-macos-x64.zip` | macOS (Apple Silicon / Intel): right-click → Open the first time |
+
+          CAN Bench updates itself: it offers new releases when it starts (click the version in the top-right corner).
+          NOTES
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -l dist
+          cat notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${{ needs.version.outputs.version }}"
+          sha="$(git rev-parse HEAD)"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --target "$sha" --title "CAN Bench $tag" --notes-file notes.md
+          fi

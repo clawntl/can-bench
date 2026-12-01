@@ -33,6 +33,7 @@ app/src/
   update.rs      in-app updates from the latest GitHub release (per installation type)
   sim.rs         the --demo bus: two simulated BLDC-Driver nodes
 profiles/        device profiles and the profile format reference
+tools/           bump_version.py (used by the Release workflow)
 packaging/       udev rules, .desktop file and icon (Linux), PKGBUILD (Arch), Inno Setup script (Windows),
                  Info.plist (macOS .app)
 docs/            user guide, these notes, screenshots
@@ -121,41 +122,43 @@ list, theme or firmware folder paths in the pictures.
 
 ## Releases
 
-[`.github/workflows/build.yml`](../.github/workflows/build.yml) builds and tests on Windows, Linux
-(Ubuntu 22.04, for an older glibc), macOS arm64 and macOS x64 for every push and pull request, and
-uploads the packages as workflow artifacts.
+[`.github/workflows/build.yml`](../.github/workflows/build.yml) runs for every push and pull
+request: it tests and builds Windows (zip **and** Inno Setup installer), Linux (tar.gz, on Ubuntu
+22.04 for an older glibc), the Arch package (`makepkg` in an `archlinux:base-devel` container, then
+installed with `pacman -U` as a check) and macOS arm64/x64. Ordinary pushes never publish anything.
 
-[`.github/workflows/release.yml`](../.github/workflows/release.yml) makes a release. Push a tag:
+To release:
 
-```sh
-git tag v0.3.0
-git push origin v0.3.0
-```
+1. Write what changed under `## Unreleased` in [`CHANGELOG.md`](../CHANGELOG.md) (best as you go).
+2. Actions tab → **Release** → *Run workflow*, pick **patch**, **minor** or **major** (or *none* to
+   release the version in `app/Cargo.toml` as it is).
 
-It sets `version` in `app/Cargo.toml` from the tag (so bumping it by hand is optional, but keep it in
-step), tests and builds every platform and publishes:
+[`release.yml`](../.github/workflows/release.yml) runs [`tools/bump_version.py`](../tools/bump_version.py)
+(raises the version in `app/Cargo.toml` and `Cargo.lock`, turns `## Unreleased` into
+`## vX.Y.Z (date)`), commits that to `main`, and calls `build.yml` with the new commit. Because the
+tag `vX.Y.Z` does not exist yet, that run's last job publishes the release: the changelog section
+as notes, a downloads table, and these files:
 
 | File | Made by |
 |---|---|
 | `can-bench-<v>-windows-x64-setup.exe` | Inno Setup, [`packaging/windows/can-bench.iss`](../packaging/windows/can-bench.iss) (per-user install by default) |
 | `can-bench-<v>-windows-x64.zip`, `-linux-x64.tar.gz`, `-macos-arm64.zip`, `-macos-x64.zip` | the build matrix |
-| `can-bench-<v>-1-x86_64.pkg.tar.zst`, `PKGBUILD`, `can-bench.install`, `can-bench-<v>-src.tar.gz` | `makepkg` in an `archlinux:base-devel` container, from [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD) with the version and checksum filled in |
+| `can-bench-<v>-1-x86_64.pkg.tar.zst` | [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD), which builds the checked-out repository |
 | `SHA256SUMS.txt` | |
 
-**Caches:** both workflows use one Rust cache per target (`Swatinem/rust-cache`, `shared-key`).
-Only pushes to `main` save it; pull requests and release tags restore main's cache, so keep `main`
-green and building before tagging. Tests run with `--release` so they share the release build's
-compiled dependencies. The Arch package job also runs on `main` (build.yml) to validate the PKGBUILD
-and save its cargo registry and target folder for the release.
+`python3 tools/bump_version.py patch` works locally too, if you want to bump in a normal commit.
 
-To rebuild an existing tag (e.g. after a workflow fix), run the *Release* workflow by hand with that
-tag; the files of the release are replaced.
+**Caches:** one Rust cache per target (`Swatinem/rust-cache`, `shared-key`); only `main` saves it,
+branches and pull requests restore main's. Tests run with `--release` so they reuse the release
+build's compiled dependencies. The Arch job caches cargo's downloads and makepkg's `src/target`.
 
 The **in-app updater** (`update.rs`) reads `releases/latest` of `clawntl/can-bench` and picks the
 asset by its file-name ending, so keep the names above. It tells installations apart by where the
 program is: `unins000.exe` next to it = Windows installer, under `/usr` = Arch package, inside a
-`.app` = macOS bundle, otherwise portable. Network tests (`cargo test -- --ignored`) download the
-latest release and the firmware.
+`.app` = macOS bundle, otherwise portable. For the installer it runs the setup with `/VERYSILENT`
+(`/CURRENTUSER` or `/ALLUSERS` as before, log in `%TEMP%\can-bench-setup.log`) and exits; the setup
+waits until the `CanBench.Running` mutex is gone, replaces the program and starts it again.
+Network tests (`cargo test -- --ignored`) download the latest release and the firmware.
 
 macOS builds are ad-hoc signed only (no Developer ID / notarisation), so users have to right-click →
 Open the first time.

@@ -25,8 +25,8 @@ Download the file for your system from the [Releases](https://github.com/clawntl
 | Other Linux (x64) | `can-bench-…-linux-x64.tar.gz` | Unpack, install the udev rules (below), then run `./can-bench` |
 | macOS (Apple Silicon / Intel) | `can-bench-…-macos-arm64.zip` / `…-macos-x64.zip` | The app is not notarised: right-click **CAN Bench.app → Open** the first time |
 
-To build the Arch package yourself instead, download `PKGBUILD` and `can-bench.install` from the
-release into an empty folder and run `makepkg -si`.
+To build the Arch package yourself instead: clone the repository, then
+`cd packaging/arch && makepkg -si`.
 
 ### Drivers and permissions
 
