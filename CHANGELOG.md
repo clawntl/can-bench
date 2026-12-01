@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.2.0 (2026-12-01)
+
 - **Updates itself:** CAN Bench checks GitHub for a new release when it starts and shows
   *⬆ Update to x.y.z* in the top-right corner. Install downloads the right file for how CAN Bench
   was installed (Windows installer, portable zip or tar.gz, Arch package via pacman, macOS app)
