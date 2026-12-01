@@ -806,38 +806,66 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
     }
 }
 
-const REPO_API: &str = "https://api.github.com/repos/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight/contents/Binary%20Files";
+/// Firmware source: the CAN Bench fork of ElmüSoft's CANable 2.5 firmware, so firmware and app stay compatible.
+pub const FIRMWARE_REPO: &str = "clawntl/CANable-2.5-firmware-Slcan-and-Candlelight";
 
-fn download_latest(dir: &PathBuf, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    log("Asking GitHub for the latest CANable 2.5 firmware files…".into(), 0);
-    let body = ureq::get(REPO_API)
-        .header("User-Agent", "can-bench")
+fn github_json(url: &str) -> Result<serde_json::Value, String> {
+    let body = crate::update::http()
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("GitHub request failed: {e}"))?
         .body_mut()
         .read_to_string()
         .map_err(|e| e.to_string())?;
-    let list: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    let files: Vec<(String, String)> = list
+    serde_json::from_str(&body).map_err(|e| e.to_string())
+}
+
+/// (file name, download URL) of every .dfu in a release's assets or a directory listing.
+fn dfu_links(items: &serde_json::Value, url_key: &str) -> Vec<(String, String)> {
+    items
         .as_array()
-        .ok_or("Unexpected answer from GitHub")?
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
         .iter()
-        .filter_map(|v| Some((v["name"].as_str()?.to_string(), v["download_url"].as_str()?.to_string())))
+        .filter_map(|v| Some((v["name"].as_str()?.to_string(), v[url_key].as_str()?.to_string())))
         .filter(|(n, _)| n.to_ascii_lowercase().ends_with(".dfu"))
-        .collect();
+        .collect()
+}
+
+/// The .dfu files of the fork's latest release; if it has none yet, the "Binary Files" folder of its main branch.
+fn latest_firmware(log: &dyn Fn(String, u8)) -> Result<Vec<(String, String)>, String> {
+    match github_json(&format!("https://api.github.com/repos/{FIRMWARE_REPO}/releases/latest")) {
+        Ok(rel) => {
+            let files = dfu_links(&rel["assets"], "browser_download_url");
+            if !files.is_empty() {
+                log(format!("Latest release: {} ({})", rel["name"].as_str().unwrap_or(""), rel["tag_name"].as_str().unwrap_or("?")), 0);
+                return Ok(files);
+            }
+        }
+        Err(e) => log(format!("No firmware release found ({e}), using the repository's Binary Files folder."), 1),
+    }
+    let list = github_json(&format!("https://api.github.com/repos/{FIRMWARE_REPO}/contents/Binary%20Files"))?;
+    Ok(dfu_links(&list, "download_url"))
+}
+
+fn download_latest(dir: &PathBuf, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    log(format!("Asking GitHub for the latest CANable 2.5 firmware ({FIRMWARE_REPO})…"), 0);
+    let files = latest_firmware(log)?;
     if files.is_empty() {
         return Err("GitHub returned no DFU files.".into());
     }
     let n = files.len();
     for (i, (name, url)) in files.iter().enumerate() {
         prog(i as f32 / n as f32, format!("Downloading {name}"));
-        let bytes = ureq::get(url)
-            .header("User-Agent", "can-bench")
+        let bytes = crate::update::http()
+            .get(url)
             .call()
             .map_err(|e| format!("Download of {name} failed: {e}"))?
             .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
             .read_to_vec()
             .map_err(|e| e.to_string())?;
         dfufile::parse(&bytes).map_err(|e| format!("{name}: {e}"))?;
@@ -846,4 +874,16 @@ fn download_latest(dir: &PathBuf, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, S
     prog(1.0, "Done".into());
     log(format!("{n} firmware files downloaded to {}", dir.display()), 0);
     Ok(())
+}
+
+#[cfg(test)]
+mod net_tests {
+    #[test]
+    #[ignore = "needs network"]
+    fn download_firmware_from_fork() {
+        let dir = std::env::temp_dir().join("can-bench-fw-test");
+        super::download_latest(&dir, &|s, _| println!("{s}"), &|_, _| {}).unwrap();
+        assert!(std::fs::read_dir(&dir).unwrap().count() >= 18);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

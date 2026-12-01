@@ -1,11 +1,10 @@
 # Builds and tests CAN Bench on Windows, Linux and macOS for every push and pull request.
-# Pushing a tag like v0.2.0 also creates a GitHub Release with a download for each platform.
+# Releases (tag v*) are made by release.yml.
 name: Build
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -46,10 +45,13 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      # One cache per target, shared with release.yml (tag runs can read main's caches).
+      # Only main saves, so pull requests don't push main's cache out of the 10 GB limit.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
-          key: ${{ matrix.target }}
+          shared-key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Linux build dependencies
         if: runner.os == 'Linux'
@@ -61,7 +63,8 @@ jobs:
       - name: Test
         # the x86_64 macOS build is cross-compiled on an Apple Silicon runner, so its tests cannot run
         if: matrix.target != 'x86_64-apple-darwin'
-        run: cargo test --target ${{ matrix.target }}
+        # --release: tests and the release build below share one set of compiled dependencies
+        run: cargo test --release --target ${{ matrix.target }}
 
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
@@ -69,8 +72,7 @@ jobs:
       - name: Package
         id: pkg
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          [[ "$GITHUB_REF_TYPE" == "tag" ]] || VERSION="dev-${GITHUB_SHA::7}"
+          VERSION="dev-${GITHUB_SHA::7}"
           NAME="can-bench-${VERSION}-${{ matrix.name }}"
           OUT="$GITHUB_WORKSPACE/dist"
           mkdir -p "$OUT/$NAME"
@@ -103,21 +105,40 @@ jobs:
           path: ${{ steps.pkg.outputs.file }}
           if-no-files-found: error
 
-  release:
-    name: GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+  # Checks that the Arch package still builds, and keeps its cache warm for release.yml.
+  arch:
+    name: arch-x86_64
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    container: archlinux:base-devel
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/cache@v4
         with:
-          path: dist
-          merge-multiple: true
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
+          path: /var/cache/pacman/pkg
+          key: arch-pacman-${{ github.run_id }}
+          restore-keys: arch-pacman-
+      - name: Build tools
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" --title "CAN Bench $GITHUB_REF_NAME" --generate-notes
+          pacman -Syu --noconfirm --needed git rust systemd-libs libxkbcommon libxkbcommon-x11 wayland \
+            libglvnd libx11 libxcursor libxrandr libxi hicolor-icon-theme
+          useradd -m builder
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            /home/builder/.cargo/registry
+            /home/builder/.cargo/git
+            /home/builder/cargo-target
+          key: arch-cargo-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: arch-cargo-
+      - name: makepkg
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)
+          mkdir -p /build /home/builder/cargo-target
+          git archive --format=tar.gz --prefix="can-bench-$VERSION/" -o "/build/can-bench-$VERSION-src.tar.gz" HEAD
+          sed -e "s/^pkgver=.*/pkgver=$VERSION/" packaging/arch/PKGBUILD > /build/PKGBUILD
+          cp packaging/arch/can-bench.install /build/
+          chown -R builder /build /home/builder
+          su builder -c "cd /build && CARGO_TARGET_DIR=/home/builder/cargo-target makepkg --noconfirm --cleanbuild"
+          ls -l /build/*.pkg.tar.zst

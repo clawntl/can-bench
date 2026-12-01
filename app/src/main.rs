@@ -12,11 +12,13 @@ mod script;
 mod sim;
 mod slcan;
 mod timing;
+mod update;
 
 use eframe::egui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
+    update::init();
     let args: Vec<String> = std::env::args().collect();
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     if args.iter().any(|a| a == "--demo") {
@@ -26,7 +28,8 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("CAN Bench – CANable terminal & firmware updater")
         .with_inner_size([1280.0, 800.0])
-        .with_min_inner_size([900.0, 560.0]);
+        .with_min_inner_size([900.0, 560.0])
+        .with_app_id("can-bench"); // Wayland: matches can-bench.desktop
     if shot.is_some() {
         viewport = viewport.with_active(false);
         #[cfg(windows)]

@@ -1,8 +1,8 @@
 # CAN Bench
 
 **A fast, native CAN bus terminal, device dashboard and firmware updater for
-[CANable 2.5](https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight) adapters —
-built for robotics and embedded development.** Windows, Linux and macOS. Written in Rust.
+[CANable 2.5](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight) adapters —
+built for robotics and embedded development.** Windows, Linux (including an Arch / CachyOS package) and macOS. Written in Rust.
 
 ![CAN Bench Device page: two motor cards with state, flags and current sliders, STOP, velocity and current plots, event log](docs/images/device-dark.png)
 
@@ -41,8 +41,14 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
   test; nothing restarts on its own; a warning when another node sends the same commands
 
 **Firmware updater**
-- Download the latest CANable 2.5 firmware from GitHub and flash it over USB DFU, with verify
+- Download the latest CANable 2.5 firmware release from
+  [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight/releases)
+  (the firmware fork CAN Bench is kept compatible with) and flash it over USB DFU, with verify
 - Enter/leave DFU mode from the app, back up the current firmware, disable a floating BOOT0 pin
+
+**Updates itself**
+- Checks GitHub for a new CAN Bench release at start; one click downloads and installs it
+  (Windows installer, portable zip/tarball, Arch package via pacman, macOS app)
 
 <table>
 <tr>
@@ -66,8 +72,10 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
 ## Quick start
 
 1. Download CAN Bench for your system from the
-   **[Releases](https://github.com/clawntl/can-bench/releases)** page.
-   (Linux: install the [udev rules](packaging/linux/99-can-bench.rules). macOS: right-click → Open the first time.)
+   **[Releases](https://github.com/clawntl/can-bench/releases)** page:
+   Windows `…-setup.exe` (or the portable zip), Arch / CachyOS `…-x86_64.pkg.tar.zst`
+   (`sudo pacman -U can-bench-*.pkg.tar.zst`), other Linux `…-linux-x64.tar.gz` plus the
+   [udev rules](packaging/linux/99-can-bench.rules), macOS `…-macos-*.zip` (right-click → Open the first time).
 2. Plug in your CANable, pick the baudrate, click **▶ Open**.
 3. For your own protocol, write a [device profile](profiles/README.md) and load it on the **Device** page.
 
@@ -129,7 +137,8 @@ the Auto test and Bus-off test scripts.
 | Firmware update | ✔ | ✔ | ✔ |
 
 All four builds are compiled and unit-tested on every push by
-[GitHub Actions](.github/workflows/build.yml). The Linux and macOS builds have not been tested with real adapters yet — reports welcome.
+[GitHub Actions](.github/workflows/build.yml); [release.yml](.github/workflows/release.yml) adds the
+Windows installer and the Arch package for every release. The Linux and macOS builds have not been tested with real adapters yet — reports welcome.
 
 ## Building from source
 
@@ -140,9 +149,17 @@ cargo run --release
 
 Requires a recent stable Rust. On Linux also install
 `pkg-config libudev-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev`.
+Arch / CachyOS: `cd packaging/arch && makepkg -si` builds the package for the version in its `pkgver` (from that release's source).
 Releases are made by pushing a `v*` tag — see [development notes](docs/development.md#releases).
 
 ## Credits
 
-- CANable 2.5 firmware and its protocol: [ElmüSoft](https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight)
+- CANable 2.5 firmware and its protocol: [ElmüSoft](https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight);
+  CAN Bench uses the fork [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight)
 - GUI: [egui / eframe](https://github.com/emilk/egui) and [egui_plot](https://github.com/emilk/egui_plot); USB: [nusb](https://github.com/kevinmehall/nusb); scripting: [Rhai](https://rhai.rs)
+
+## License
+
+CAN Bench is free software: you can redistribute it and/or modify it under the terms of the
+[GNU Affero General Public License](LICENSE), version 3 or (at your option) any later version.
+It is distributed WITHOUT ANY WARRANTY; see the license for details.

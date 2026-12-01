@@ -30,9 +30,11 @@ app/src/
   timing.rs      bit-timing search (baud + sample point)
   dfu.rs         DfuSe flashing through the STM32 ROM bootloader
   dfufile.rs     .dfu file parser
+  update.rs      in-app updates from the latest GitHub release (per installation type)
   sim.rs         the --demo bus: two simulated BLDC-Driver nodes
 profiles/        device profiles and the profile format reference
-packaging/       udev rules (Linux), Info.plist (macOS .app)
+packaging/       udev rules, .desktop file and icon (Linux), PKGBUILD (Arch), Inno Setup script (Windows),
+                 Info.plist (macOS .app)
 docs/            user guide, these notes, screenshots
 app/MECHANICS.md protocol constants the adapter code relies on, with sources
 ```
@@ -121,12 +123,47 @@ list, theme or firmware folder paths in the pictures.
 
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) builds and tests on Windows, Linux
 (Ubuntu 22.04, for an older glibc), macOS arm64 and macOS x64 for every push and pull request, and
-uploads the packages as workflow artifacts. Pushing a tag `v*` also creates a GitHub Release:
+uploads the packages as workflow artifacts.
+
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) makes a release. Push a tag:
 
 ```sh
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
-Remember to bump `version` in `app/Cargo.toml` first. macOS builds are ad-hoc signed only (no
-Developer ID / notarisation), so users have to right-click → Open the first time.
+It sets `version` in `app/Cargo.toml` from the tag (so bumping it by hand is optional, but keep it in
+step), tests and builds every platform and publishes:
+
+| File | Made by |
+|---|---|
+| `can-bench-<v>-windows-x64-setup.exe` | Inno Setup, [`packaging/windows/can-bench.iss`](../packaging/windows/can-bench.iss) (per-user install by default) |
+| `can-bench-<v>-windows-x64.zip`, `-linux-x64.tar.gz`, `-macos-arm64.zip`, `-macos-x64.zip` | the build matrix |
+| `can-bench-<v>-1-x86_64.pkg.tar.zst`, `PKGBUILD`, `can-bench.install`, `can-bench-<v>-src.tar.gz` | `makepkg` in an `archlinux:base-devel` container, from [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD) with the version and checksum filled in |
+| `SHA256SUMS.txt` | |
+
+**Caches:** both workflows use one Rust cache per target (`Swatinem/rust-cache`, `shared-key`).
+Only pushes to `main` save it; pull requests and release tags restore main's cache, so keep `main`
+green and building before tagging. Tests run with `--release` so they share the release build's
+compiled dependencies. The Arch package job also runs on `main` (build.yml) to validate the PKGBUILD
+and save its cargo registry and target folder for the release.
+
+To rebuild an existing tag (e.g. after a workflow fix), run the *Release* workflow by hand with that
+tag; the files of the release are replaced.
+
+The **in-app updater** (`update.rs`) reads `releases/latest` of `clawntl/can-bench` and picks the
+asset by its file-name ending, so keep the names above. It tells installations apart by where the
+program is: `unins000.exe` next to it = Windows installer, under `/usr` = Arch package, inside a
+`.app` = macOS bundle, otherwise portable. Network tests (`cargo test -- --ignored`) download the
+latest release and the firmware.
+
+macOS builds are ad-hoc signed only (no Developer ID / notarisation), so users have to right-click →
+Open the first time.
+
+## Firmware
+
+*Get latest from GitHub* on the Firmware page downloads the `.dfu` assets of the latest release of
+[clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight)
+(`device::FIRMWARE_REPO`), falling back to its `Binary Files` folder when it has no release yet.
+That fork has its own release workflow: bumping `FIRMWARE_VERSION` in `Build/GCC_Rules.mk` and
+pushing to `main` builds every board with `arm-none-eabi-gcc` and publishes release `vYY.MM.DD`.

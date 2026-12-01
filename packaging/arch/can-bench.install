@@ -1,0 +1,9 @@
+post_install() {
+  udevadm control --reload 2>/dev/null
+  udevadm trigger --subsystem-match=usb --subsystem-match=tty 2>/dev/null
+  echo ">> CAN Bench: udev rules installed. Unplug and replug your CANable adapter."
+}
+
+post_upgrade() {
+  udevadm control --reload 2>/dev/null
+}
