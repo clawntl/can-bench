@@ -142,6 +142,12 @@ step), tests and builds every platform and publishes:
 | `can-bench-<v>-1-x86_64.pkg.tar.zst`, `PKGBUILD`, `can-bench.install`, `can-bench-<v>-src.tar.gz` | `makepkg` in an `archlinux:base-devel` container, from [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD) with the version and checksum filled in |
 | `SHA256SUMS.txt` | |
 
+**Caches:** both workflows use one Rust cache per target (`Swatinem/rust-cache`, `shared-key`).
+Only pushes to `main` save it; pull requests and release tags restore main's cache, so keep `main`
+green and building before tagging. Tests run with `--release` so they share the release build's
+compiled dependencies. The Arch package job also runs on `main` (build.yml) to validate the PKGBUILD
+and save its cargo registry and target folder for the release.
+
 To rebuild an existing tag (e.g. after a workflow fix), run the *Release* workflow by hand with that
 tag; the files of the release are replaced.
 

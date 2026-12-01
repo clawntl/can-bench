@@ -70,10 +70,13 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      # Restores the cache main's CI (build.yml) saved for this target; tag runs don't save
+      # (a tag's cache could only be used by that same tag).
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
-          key: ${{ matrix.target }}
+          shared-key: ${{ matrix.target }}
+          save-if: false
 
       - name: Linux build dependencies
         if: runner.os == 'Linux'
@@ -148,6 +151,12 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
+      # caches saved by the arch job of build.yml on main (restore only)
+      - uses: actions/cache/restore@v4
+        with:
+          path: /var/cache/pacman/pkg
+          key: arch-pacman-${{ github.run_id }}
+          restore-keys: arch-pacman-
       - name: Build tools
         run: |
           pacman -Syu --noconfirm --needed git rust systemd-libs libxkbcommon libxkbcommon-x11 wayland \
@@ -157,6 +166,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            /home/builder/.cargo/registry
+            /home/builder/.cargo/git
+            /home/builder/cargo-target
+          key: arch-cargo-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: arch-cargo-
 
       - name: Source tarball and PKGBUILD
         run: |
@@ -170,12 +188,13 @@ jobs:
           sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=.*/sha256sums=('$SHA')/" \
             packaging/arch/PKGBUILD > /build/PKGBUILD
           cp packaging/arch/can-bench.install /build/
-          chown -R builder /build
+          mkdir -p /home/builder/cargo-target
+          chown -R builder /build /home/builder
           cat /build/PKGBUILD
 
       - name: makepkg
         run: |
-          su builder -c "cd /build && makepkg --noconfirm --cleanbuild"
+          su builder -c "cd /build && CARGO_TARGET_DIR=/home/builder/cargo-target makepkg --noconfirm --cleanbuild"
           cp /build/*.pkg.tar.zst /build/PKGBUILD /build/can-bench.install /build/can-bench-*-src.tar.gz dist/
           ls -l dist
 

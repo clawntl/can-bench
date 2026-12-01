@@ -30,19 +30,20 @@ prepare() {
 build() {
   cd "$pkgname-$pkgver/app"
   export RUSTUP_TOOLCHAIN=stable
-  export CARGO_TARGET_DIR=target
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$srcdir/target}"
   cargo build --frozen --release
 }
 
 check() {
   cd "$pkgname-$pkgver/app"
   export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$srcdir/target}"
   cargo test --frozen --release
 }
 
 package() {
   cd "$pkgname-$pkgver"
-  install -Dm755 app/target/release/can-bench "$pkgdir/usr/bin/can-bench"
+  install -Dm755 "${CARGO_TARGET_DIR:-$srcdir/target}/release/can-bench" "$pkgdir/usr/bin/can-bench"
   install -Dm644 packaging/linux/99-can-bench.rules "$pkgdir/usr/lib/udev/rules.d/99-can-bench.rules"
   install -Dm644 packaging/linux/can-bench.desktop "$pkgdir/usr/share/applications/can-bench.desktop"
   install -Dm644 packaging/linux/can-bench.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/can-bench.svg"
