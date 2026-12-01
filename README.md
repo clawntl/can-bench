@@ -136,9 +136,8 @@ the Auto test and Bus-off test scripts.
 | Slcan (serial) | ✔ | ✔ `/dev/ttyACM*` | ✔ `/dev/cu.usbmodem*` |
 | Firmware update | ✔ | ✔ | ✔ |
 
-All four builds are compiled and unit-tested on every push by
-[GitHub Actions](.github/workflows/build.yml); [release.yml](.github/workflows/release.yml) adds the
-Windows installer and the Arch package for every release. The Linux and macOS builds have not been tested with real adapters yet — reports welcome.
+All builds — Windows (with the installer), Linux, the Arch package and both macOS builds — are compiled
+and unit-tested on every push by [GitHub Actions](.github/workflows/build.yml). The Linux and macOS builds have not been tested with real adapters yet — reports welcome.
 
 ## Building from source
 
@@ -149,8 +148,9 @@ cargo run --release
 
 Requires a recent stable Rust. On Linux also install
 `pkg-config libudev-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev`.
-Arch / CachyOS: `cd packaging/arch && makepkg -si` builds the package for the version in its `pkgver` (from that release's source).
-Releases are made by pushing a `v*` tag — see [development notes](docs/development.md#releases).
+Arch / CachyOS: `cd packaging/arch && makepkg -si` builds and installs the package from your checkout.
+Releases are made from the Actions tab (*Release → Run workflow*) — see [development notes](docs/development.md#releases).
+Changes are listed in the [changelog](CHANGELOG.md).
 
 ## Credits
 

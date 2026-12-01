@@ -251,8 +251,13 @@ fn install_now(rel: &Release, send: &dyn Fn(Ev)) -> Result<Ev, String> {
         Install::WindowsSetup => {
             let path = std::env::temp_dir().join(&name);
             std::fs::write(&path, &data).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+            // the same install mode as before: per user, or for everyone (then Windows asks)
+            let per_user = exe.parent().is_some_and(writable_dir);
+            // a log, for when it goes wrong: %TEMP%\can-bench-setup.log
+            let log = std::env::temp_dir().join("can-bench-setup.log");
             std::process::Command::new(&path)
-                .args(["/SILENT", "/SP-", "/NOCANCEL", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS"])
+                .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", if per_user { "/CURRENTUSER" } else { "/ALLUSERS" }])
+                .arg(format!("/LOG={}", log.display()))
                 .spawn()
                 .map_err(|e| format!("Cannot start the installer: {e}"))?;
             Ok(Ev::QuitForInstaller)
@@ -287,6 +292,14 @@ fn install_now(rel: &Release, send: &dyn Fn(Ev)) -> Result<Ev, String> {
             Ok(Ev::Installed)
         }
     }
+}
+
+/// Whether this user can create files in `dir` (an all-users install in Program Files: no).
+fn writable_dir(dir: &Path) -> bool {
+    let probe = dir.join(format!(".can-bench-write-test-{}", std::process::id()));
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }
 
 /// The file whose path inside the zip ends with `suffix`.
