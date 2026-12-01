@@ -97,11 +97,11 @@ jobs:
           BIN="target/${{ matrix.target }}/release/can-bench"
           case "${{ runner.os }}" in
             Windows)
-              cp "$BIN.exe" ../README.md "$OUT/$NAME/"
+              cp "$BIN.exe" ../README.md ../LICENSE "$OUT/$NAME/"
               cp -r ../profiles "$OUT/$NAME/"
               (cd "$OUT" && 7z a -tzip "$NAME.zip" "$NAME" > /dev/null) ;;
             Linux)
-              cp "$BIN" ../README.md ../packaging/linux/99-can-bench.rules \
+              cp "$BIN" ../README.md ../LICENSE ../packaging/linux/99-can-bench.rules \
                  ../packaging/linux/can-bench.desktop ../packaging/linux/can-bench.svg "$OUT/$NAME/"
               cp -r ../profiles "$OUT/$NAME/"
               tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME" ;;
@@ -112,7 +112,7 @@ jobs:
               sed "s/@VERSION@/${VERSION}/" ../packaging/macos/Info.plist > "$APP/Contents/Info.plist"
               # ad-hoc signature: required to run on Apple Silicon (not a Developer ID / notarisation)
               codesign --force --deep --sign - "$APP"
-              cp ../README.md "$OUT/$NAME/"
+              cp ../README.md ../LICENSE "$OUT/$NAME/"
               cp -r ../profiles "$OUT/$NAME/"
               (cd "$OUT" && ditto -c -k --keepParent "$NAME" "$NAME.zip") ;;
           esac

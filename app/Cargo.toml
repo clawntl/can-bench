@@ -2,6 +2,8 @@
 name = "can-bench"
 version = "0.2.0"
 edition = "2021"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/clawntl/can-bench"
 description = "CAN analyser terminal and firmware updater for CANable 2.5 (Slcan / Candlelight) adapters"
 
 [[bin]]

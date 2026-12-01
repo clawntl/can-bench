@@ -7,7 +7,7 @@ pkgrel=1
 pkgdesc="CAN bus terminal, device dashboard and firmware updater for CANable 2.5 adapters"
 arch=('x86_64')
 url="https://github.com/clawntl/can-bench"
-license=('LicenseRef-can-bench')
+license=('AGPL-3.0-or-later')
 # libxkbcommon, wayland, libglvnd and the X libraries are loaded at run time by the GUI toolkit
 depends=('gcc-libs' 'glibc' 'systemd-libs' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'libglvnd'
          'libx11' 'libxcursor' 'libxrandr' 'libxi' 'hicolor-icon-theme')
@@ -47,6 +47,7 @@ package() {
   install -Dm644 packaging/linux/can-bench.desktop "$pkgdir/usr/share/applications/can-bench.desktop"
   install -Dm644 packaging/linux/can-bench.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/can-bench.svg"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   cp -r profiles "$pkgdir/usr/share/doc/$pkgname/profiles"
   cp -r docs "$pkgdir/usr/share/doc/$pkgname/docs"
 }
