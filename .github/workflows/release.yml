@@ -1,0 +1,226 @@
+# Publishes a CAN Bench release. Push a tag like v0.2.0 (or run this workflow by hand for an
+# existing tag) and it builds, tests and uploads:
+#
+#   can-bench-<ver>-windows-x64-setup.exe   Windows installer (Inno Setup)
+#   can-bench-<ver>-windows-x64.zip         Windows, portable
+#   can-bench-<ver>-linux-x64.tar.gz        Linux, portable (built on Ubuntu 22.04: runs on most distros)
+#   can-bench-<ver>-1-x86_64.pkg.tar.zst    Arch Linux / CachyOS package  (sudo pacman -U …)
+#   PKGBUILD, can-bench-<ver>-src.tar.gz    to build the Arch package yourself (makepkg -si)
+#   can-bench-<ver>-macos-arm64.zip / -macos-x64.zip
+#   SHA256SUMS.txt
+#
+# The version in app/Cargo.toml is set from the tag, so the app's in-app updater (src/update.rs)
+# compares against the right number. Tags must look like vX.Y.Z.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build and publish, e.g. v0.2.0"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: linux-x64
+            os: ubuntu-22.04 # older glibc = the binary runs on more distributions
+            target: x86_64-unknown-linux-gnu
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Version from tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag '$TAG' is not vX.Y.Z"; exit 1; }
+          VERSION="${TAG#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          perl -0pi -e 's/^version = "[^"]*"/version = "'"$VERSION"'"/m' Cargo.toml
+          grep -m1 '^version' Cargo.toml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          key: ${{ matrix.target }}
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libudev-dev libxkbcommon-dev libwayland-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev
+
+      - name: Test
+        if: matrix.target != 'x86_64-apple-darwin' # cross-compiled on Apple Silicon
+        run: cargo test --release --target ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package
+        run: |
+          NAME="can-bench-${VERSION}-${{ matrix.name }}"
+          OUT="$GITHUB_WORKSPACE/dist"
+          mkdir -p "$OUT/$NAME"
+          BIN="target/${{ matrix.target }}/release/can-bench"
+          case "${{ runner.os }}" in
+            Windows)
+              cp "$BIN.exe" ../README.md "$OUT/$NAME/"
+              cp -r ../profiles "$OUT/$NAME/"
+              (cd "$OUT" && 7z a -tzip "$NAME.zip" "$NAME" > /dev/null) ;;
+            Linux)
+              cp "$BIN" ../README.md ../packaging/linux/99-can-bench.rules \
+                 ../packaging/linux/can-bench.desktop ../packaging/linux/can-bench.svg "$OUT/$NAME/"
+              cp -r ../profiles "$OUT/$NAME/"
+              tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME" ;;
+            macOS)
+              APP="$OUT/$NAME/CAN Bench.app"
+              mkdir -p "$APP/Contents/MacOS"
+              cp "$BIN" "$APP/Contents/MacOS/can-bench"
+              sed "s/@VERSION@/${VERSION}/" ../packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+              # ad-hoc signature: required to run on Apple Silicon (not a Developer ID / notarisation)
+              codesign --force --deep --sign - "$APP"
+              cp ../README.md "$OUT/$NAME/"
+              cp -r ../profiles "$OUT/$NAME/"
+              (cd "$OUT" && ditto -c -k --keepParent "$NAME" "$NAME.zip") ;;
+          esac
+          ls -l "$OUT"
+
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: packaging/windows
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$env:VERSION" `
+            "/DSourceDir=$env:GITHUB_WORKSPACE\app\target\x86_64-pc-windows-msvc\release" `
+            "/DOutputDir=$env:GITHUB_WORKSPACE\dist" can-bench.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.exe
+          if-no-files-found: error
+
+  arch:
+    name: arch-x86_64
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Build tools
+        run: |
+          pacman -Syu --noconfirm --needed git rust systemd-libs libxkbcommon libxkbcommon-x11 wayland \
+            libglvnd libx11 libxcursor libxrandr libxi hicolor-icon-theme
+          useradd -m builder
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Source tarball and PKGBUILD
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          VERSION="${TAG#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p /build dist
+          SRC="can-bench-$VERSION-src.tar.gz"
+          git archive --format=tar.gz --prefix="can-bench-$VERSION/" -o "/build/$SRC" HEAD
+          SHA=$(sha256sum "/build/$SRC" | cut -d' ' -f1)
+          sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=.*/sha256sums=('$SHA')/" \
+            packaging/arch/PKGBUILD > /build/PKGBUILD
+          cp packaging/arch/can-bench.install /build/
+          chown -R builder /build
+          cat /build/PKGBUILD
+
+      - name: makepkg
+        run: |
+          su builder -c "cd /build && makepkg --noconfirm --cleanbuild"
+          cp /build/*.pkg.tar.zst /build/PKGBUILD /build/can-bench.install /build/can-bench-*-src.tar.gz dist/
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-arch
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    needs: [build, arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            cat > notes.md <<'NOTES'
+          ### Downloads
+          | System | File |
+          |---|---|
+          | Windows 10/11 | `…-windows-x64-setup.exe` (installer) or `…-windows-x64.zip` (portable) |
+          | Arch Linux / CachyOS | `…-x86_64.pkg.tar.zst` → `sudo pacman -U can-bench-*.pkg.tar.zst` (includes the udev rules) |
+          | Other Linux (x64) | `…-linux-x64.tar.gz` — install `99-can-bench.rules` to `/etc/udev/rules.d/` |
+          | macOS | `…-macos-arm64.zip` (Apple Silicon) / `…-macos-x64.zip` (Intel) — right-click → Open the first time |
+
+          CAN Bench checks for new releases at start and can update itself (click the version in the top-right corner).
+
+          NOTES
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "CAN Bench $TAG" --notes-file notes.md --generate-notes
+          fi

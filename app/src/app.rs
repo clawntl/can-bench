@@ -3,6 +3,7 @@
 use crate::can::{self, CanFrame};
 use crate::device::{self, AdapterRef, BusMode, Cmd, Ev, FwEv, FwTask, Link, OpenConfig};
 use crate::dfufile;
+use crate::update;
 use crate::periodic::{self, Entry, Job, TxSpec};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::{BTreeMap, HashSet};
@@ -184,6 +185,8 @@ pub struct App {
     fw_leave: bool,
     fw_board: Option<(String, String, String)>,
     fw_identify: bool,
+    // app updates
+    upd: Upd,
     // screenshot
     // device profile page
     dev: DevState,
@@ -211,6 +214,25 @@ fn own_firmware_dir() -> PathBuf {
     }
     .unwrap_or_else(|| PathBuf::from("."));
     base.join("CanBench").join("Firmware")
+}
+
+/// State of the in-app updater (header button and Updates window).
+#[derive(Default)]
+struct Upd {
+    rx: Option<Receiver<update::Ev>>,
+    latest: Option<update::Release>,
+    /// last check / install result: (text, is error)
+    status: Option<(String, bool)>,
+    progress: Option<(f32, String)>,
+    installing: bool,
+    installed: bool,
+    window: bool,
+    /// check at start (saved in update-check.txt)
+    auto: bool,
+}
+
+fn update_check_file() -> PathBuf {
+    own_firmware_dir().parent().map(|p| p.join("update-check.txt")).unwrap_or_else(|| PathBuf::from("update-check.txt"))
 }
 
 fn theme_file() -> PathBuf {
@@ -297,6 +319,7 @@ impl App {
             fw_leave: true,
             fw_board: None,
             fw_identify: false,
+            upd: Upd { auto: std::fs::read_to_string(update_check_file()).map(|s| s.trim() != "off").unwrap_or(true), ..Default::default() },
             dev: DevState::new(),
             shot,
             frames: 0,
@@ -353,7 +376,141 @@ impl App {
         if std::env::args().any(|a| a == "--periodic") {
             app.show_periodic = true;
         }
+        if args.iter().any(|a| a == "--updates") {
+            app.upd.window = true;
+            app.check_update();
+        } else if app.upd.auto && app.shot.is_none() && app.exit_after_seq.is_none() && !args.iter().any(|a| a == "--no-update-check") {
+            app.check_update();
+        }
         app
+    }
+
+    fn check_update(&mut self) {
+        let c = self.ctx.clone();
+        self.upd.rx = Some(update::check(move || c.request_repaint()));
+        self.upd.status = Some(("Checking GitHub for a new version…".into(), false));
+    }
+
+    fn poll_upd(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.upd.rx else { return };
+        let mut evs = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            evs.push(e);
+        }
+        for e in evs {
+            match e {
+                update::Ev::Checked(Ok(rel)) => {
+                    self.upd.status = Some(if rel.newer() {
+                        (format!("Version {} is available (you have {}).", rel.version, update::VERSION), false)
+                    } else {
+                        (format!("CAN Bench is up to date (latest release: {}).", rel.version), false)
+                    });
+                    self.upd.latest = Some(rel);
+                    self.upd.rx = None;
+                }
+                update::Ev::Checked(Err(e)) => {
+                    self.upd.status = Some((format!("Update check failed: {e}"), true));
+                    self.upd.rx = None;
+                }
+                update::Ev::Progress(p, s) => self.upd.progress = Some((p, s)),
+                update::Ev::Installed => {
+                    self.upd.installing = false;
+                    self.upd.installed = true;
+                    self.upd.progress = None;
+                    self.upd.status = Some(("Update installed. Restart CAN Bench to use the new version.".into(), false));
+                    self.upd.rx = None;
+                }
+                update::Ev::QuitForInstaller => {
+                    self.close();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                update::Ev::Failed(e) => {
+                    self.upd.installing = false;
+                    self.upd.progress = None;
+                    self.upd.status = Some((format!("Update failed: {e}"), true));
+                    self.upd.rx = None;
+                }
+            }
+        }
+    }
+
+    fn update_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.upd.window;
+        egui::Window::new("Updates").open(&mut open).collapsible(false).resizable(true).default_width(460.0).show(ctx, |ui| {
+            let kind = update::install_kind();
+            ui.label(format!("CAN Bench {} ({})", update::VERSION, kind.describe()));
+            ui.hyperlink_to("github.com/clawntl/can-bench/releases", format!("https://github.com/{}/releases", update::REPO));
+            ui.add_space(6.0);
+            if let Some((s, err)) = &self.upd.status {
+                ui.label(RichText::new(s).color(if *err { C_ERR() } else { C_TEXT() }));
+            }
+            if let Some((p, s)) = &self.upd.progress {
+                ui.add(egui::ProgressBar::new(*p).text(s.as_str()));
+            }
+            let newer = self.upd.latest.as_ref().filter(|r| r.newer()).cloned();
+            if let Some(rel) = &newer {
+                if !rel.notes.trim().is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("What's new in {}", rel.tag)).strong());
+                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                        ui.label(RichText::new(rel.notes.trim()).small());
+                    });
+                }
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let busy = self.upd.rx.is_some();
+                if self.upd.installed {
+                    if ui.button(RichText::new("⟳  Restart now").strong()).clicked() {
+                        match update::restart() {
+                            Ok(()) => {
+                                self.close();
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            Err(e) => self.upd.status = Some((e, true)),
+                        }
+                    }
+                } else if let Some(rel) = &newer {
+                    let can = rel.asset(kind).is_some();
+                    let b = egui::Button::new(RichText::new(format!("⬇  Install {}", rel.version)).strong()).fill(th((190, 225, 195), (40, 95, 55)));
+                    let r = ui.add_enabled(!busy && can, b);
+                    let r = if can {
+                        r.on_hover_text(match kind {
+                            update::Install::WindowsSetup => "Downloads the installer and runs it; CAN Bench closes and restarts",
+                            update::Install::Pacman => "Downloads the package and installs it with pacman (asks for your password)",
+                            _ => "Downloads the new version and replaces this one",
+                        })
+                    } else {
+                        r.on_disabled_hover_text("This release has no download for this installation; use the release page")
+                    };
+                    if r.clicked() {
+                        if self.link.is_some() {
+                            self.stop_periodic();
+                        }
+                        let c = ctx.clone();
+                        self.upd.installing = true;
+                        self.upd.status = Some((format!("Installing {}…", rel.version), false));
+                        self.upd.rx = Some(update::install(rel.clone(), move || c.request_repaint()));
+                    }
+                    if !rel.page.is_empty() {
+                        ui.hyperlink_to("Release page", &rel.page);
+                    }
+                }
+                if ui.add_enabled(!busy && !self.upd.installed, egui::Button::new("Check now")).clicked() {
+                    self.check_update();
+                }
+            });
+            if ui.checkbox(&mut self.upd.auto, "Check for updates when CAN Bench starts").changed() {
+                let f = update_check_file();
+                if let Some(d) = f.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = std::fs::write(f, if self.upd.auto { "on" } else { "off" });
+            }
+        });
+        if !self.upd.installing {
+            self.upd.window = open;
+        }
     }
 
     fn stamp(&self, at: Instant) -> String {
@@ -879,6 +1036,7 @@ impl eframe::App for App {
         self.poll_link();
         self.poll_fw();
         self.poll_dev();
+        self.poll_upd(&ctx);
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.stop_periodic();
@@ -904,6 +1062,21 @@ impl eframe::App for App {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        match self.upd.latest.as_ref().filter(|r| r.newer()) {
+                            Some(rel) => {
+                                let b = egui::Button::new(RichText::new(format!("⬆  Update to {}", rel.version)).color(Color32::WHITE).strong()).fill(Color32::from_rgb(40, 140, 70));
+                                if ui.add(b).on_hover_text("A new version of CAN Bench is available").clicked() {
+                                    self.upd.window = true;
+                                }
+                            }
+                            None => {
+                                let b = egui::Button::new(RichText::new(format!("v{}", update::VERSION)).color(Color32::from_rgb(180, 195, 225))).frame(false);
+                                if ui.add(b).on_hover_text("Version and updates").clicked() {
+                                    self.upd.window = true;
+                                }
+                            }
+                        }
+                        ui.add_space(8.0);
                         let dark = is_dark();
                         let tb = egui::Button::new(RichText::new(if dark { "☀  Light mode" } else { "🌙  Dark mode" }).color(Color32::WHITE))
                             .fill(Color32::from_rgb(55, 76, 125));
@@ -932,6 +1105,9 @@ impl eframe::App for App {
             Tab::Terminal => self.terminal_ui(ui, &ctx),
             Tab::Device => self.device_ui(ui),
             Tab::Firmware => self.firmware_ui(ui, &ctx),
+        }
+        if self.upd.window {
+            self.update_window(&ctx);
         }
 
         if self.is_open && self.start_seq.is_some() {

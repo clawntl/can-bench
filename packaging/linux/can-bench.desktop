@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=CAN Bench
+GenericName=CAN Bus Terminal
+Comment=CAN bus terminal, device dashboard and firmware updater for CANable 2.5 adapters
+Exec=can-bench
+Icon=can-bench
+Terminal=false
+Categories=Development;Electronics;Engineering;
+Keywords=CAN;CANable;slcan;candlelight;gs_usb;firmware;
+StartupWMClass=can-bench

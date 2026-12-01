@@ -1,6 +1,7 @@
 # CAN Bench user guide
 
 - [Installing](#installing)
+- [Updating CAN Bench](#updating-can-bench)
 - [Connecting an adapter](#connecting-an-adapter)
 - [CAN Terminal page](#can-terminal-page)
 - [Periodic transmit](#periodic-transmit)
@@ -14,13 +15,18 @@
 
 ## Installing
 
-Download the file for your system from the [Releases](https://github.com/clawntl/can-bench/releases) page and unpack it.
+Download the file for your system from the [Releases](https://github.com/clawntl/can-bench/releases) page.
 
 | System | File | First start |
 |---|---|---|
-| Windows | `can-bench-…-windows-x64.zip` | Run `can-bench.exe` |
-| Linux | `can-bench-…-linux-x64.tar.gz` | Install the udev rules (below), then run `./can-bench` |
+| Windows | `can-bench-…-windows-x64-setup.exe` | Run the installer (no admin rights needed; *install for all users* is offered too), then start CAN Bench from the Start menu |
+| Windows, portable | `can-bench-…-windows-x64.zip` | Unpack, run `can-bench.exe` |
+| Arch Linux / CachyOS | `can-bench-…-x86_64.pkg.tar.zst` | `sudo pacman -U can-bench-*.pkg.tar.zst` — installs the program, a menu entry and the udev rules; replug the adapter |
+| Other Linux (x64) | `can-bench-…-linux-x64.tar.gz` | Unpack, install the udev rules (below), then run `./can-bench` |
 | macOS (Apple Silicon / Intel) | `can-bench-…-macos-arm64.zip` / `…-macos-x64.zip` | The app is not notarised: right-click **CAN Bench.app → Open** the first time |
+
+To build the Arch package yourself instead, download `PKGBUILD` and `can-bench.install` from the
+release into an empty folder and run `makepkg -si`.
 
 ### Drivers and permissions
 
@@ -37,6 +43,23 @@ sudo cp 99-can-bench.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 # then unplug and replug the adapter
 ```
+
+## Updating CAN Bench
+
+CAN Bench asks GitHub for the latest release when it starts. When there is a newer one, a green
+**⬆ Update to x.y.z** button appears in the top-right corner (otherwise the version number is shown
+there; click it to check by hand or switch off the check at start). The Updates window shows what is
+new; **Install** downloads the right file for how CAN Bench was installed:
+
+| Installed with | What Install does |
+|---|---|
+| Windows installer | Runs the new installer silently; CAN Bench closes and starts again |
+| Windows zip / Linux tar.gz | Replaces `can-bench(.exe)` in its folder, then **Restart now** |
+| Arch / CachyOS package | Installs the new package with `pkexec pacman -U` (asks for your password), then **Restart now** |
+| macOS | Replaces `CAN Bench.app`, then **Restart now** |
+
+If the folder is not writable (for example a zip unpacked into `Program Files`), use the release page instead.
+`--no-update-check` skips the check at start for one run.
 
 ## Connecting an adapter
 
@@ -139,6 +162,9 @@ the Auto test.
 1. **Adapter:** pick the adapter and click **Enter DFU mode**. (Already in DFU mode, e.g. booted with
    the BOOT button? It is listed as *STM32 bootloader*.)
 2. **Firmware file:** click **Get latest from GitHub**, or **➕ Add file…** for a `.dfu`/`.bin`.
+   *Get latest* downloads the `.dfu` files of the latest release of
+   [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight/releases),
+   the firmware fork CAN Bench is tested with (based on ElmüSoft's CANable 2.5 firmware).
    Files that match your adapter's board are marked ✔. Slcan = COM port, Candlelight = USB.
 3. Click **⚡ Flash firmware**. The flash is erased, written and verified, then the adapter restarts.
 
@@ -162,6 +188,8 @@ The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be
 | `--exit` | With `--sequence`: print the results and quit; exit code 0 = all checks passed, 1 = failed or aborted. Handy for a test station: `can-bench --profile p.toml --open --sequence "Auto test" --node 1 --exit` |
 | `--device`, `--firmware`, `--periodic` | Start on the Device page / Firmware page / with the periodic list open |
 | `--dark` | Dark colours for this run |
+| `--no-update-check` | Do not ask GitHub for a new CAN Bench version at start |
+| `--updates` | Open the Updates window and check for a new version at start |
 | `--edit-layout`, `--popup TITLE` | Start in Edit layout mode / with a popup card open (used for these screenshots) |
 | `--screenshot FILE [--shot-delay MS]` | Save a screenshot after MS milliseconds and quit |
 | `--autopilot` | Scripted demo session (with `--demo --profile profiles/bldc-driver.toml --open`) |
@@ -183,7 +211,7 @@ $p.ExitCode
 | Linux | `$XDG_DATA_HOME/CanBench` or `~/.local/share/CanBench` |
 
 It holds `Firmware/` (downloaded and added firmware files), `periodic.json` (the periodic list),
-`profile.txt` (the last device profile) and `theme.txt`. The Device page layout is stored in the
+`profile.txt` (the last device profile), `theme.txt` and `update-check.txt` (*off* when the check at start is switched off). The Device page layout is stored in the
 profile itself when you save it.
 
 ## Troubleshooting
