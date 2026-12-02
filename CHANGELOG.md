@@ -5,6 +5,11 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Fixed: firmware downloaded from GitHub was not matched to the adapter.** GitHub stores the files
+  with dots instead of spaces ("Candlelight2.5.-.WeActStudioV2.-.STM32G431.dfu"), so the board and
+  processor were not recognised: no automatic selection, no photo. Files are now saved under their
+  proper names, and files already downloaded are recognised too.
+
 - The code that talks to the adapters now comes from the firmware repository (Rust crate
   `canable25`), so CAN Bench and the CANable 2.5 firmware cannot drift apart. No change in use.
 
