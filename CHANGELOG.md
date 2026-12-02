@@ -8,6 +8,8 @@ turns that heading into the new version, and the section becomes the release not
 - The code that talks to the adapters now comes from the firmware repository (Rust crate
   `canable25`), so CAN Bench and the CANable 2.5 firmware cannot drift apart. No change in use.
 
+- The Adapter, Bus speed and Options boxes on the CAN Terminal page are the same height.
+
 - Empty progress bars (firmware *Idle*, busload 0 %) no longer show a small filled stub.
 
 - **Flashing warns about old firmware.** When the downloaded firmware files are older than the latest
