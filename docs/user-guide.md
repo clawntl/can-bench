@@ -46,10 +46,11 @@ sudo udevadm control --reload && sudo udevadm trigger
 
 ## Updating CAN Bench
 
-CAN Bench asks GitHub for the latest release when it starts. When there is a newer one, a green
-**⬆ Update to x.y.z** button appears in the top-right corner (otherwise the version number is shown
-there; click it to check by hand or switch off the check at start). The Updates window shows what is
-new; **Install** downloads the right file for how CAN Bench was installed:
+CAN Bench asks GitHub for the latest release when it starts. When there is a newer one, the
+**CAN Bench updates** window opens by itself, and a green **⬆ Update to x.y.z** button stays in the
+top-right corner. Otherwise that corner shows **ⓘ vX.Y.Z · Updates**: click it to check by hand or to
+switch off the check at start. The window shows what is new; **Install** downloads the right file for
+how CAN Bench was installed:
 
 | Installed with | What Install does |
 |---|---|
@@ -181,6 +182,9 @@ the Auto test.
    An adapter that was already in DFU mode when CAN Bench first saw it (BOOT button) cannot be
    recognised: pick the file for your board yourself.
 3. Click **⚡ Flash firmware**. The flash is erased, written and verified, then the adapter restarts.
+   If the selected file came from an older firmware release than the latest one on GitHub, CAN Bench
+   asks first: **Download … and flash** gets the new release and flashes the same file from it;
+   **Flash this file anyway** keeps the old one.
 
 The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be repeated.
 **Back up firmware** reads the current flash into a file first, if you want to be able to go back.

@@ -862,25 +862,47 @@ fn dfu_links(items: &serde_json::Value, url_key: &str) -> Vec<(String, String)> 
 }
 
 /// The .dfu files of the fork's latest release; if it has none yet, the "Binary Files" folder of its main branch.
-fn latest_firmware(log: &dyn Fn(String, u8)) -> Result<Vec<(String, String)>, String> {
+/// (release tag, files). The tag is empty when the files come from the repository folder.
+fn latest_firmware(log: &dyn Fn(String, u8)) -> Result<(String, Vec<(String, String)>), String> {
     match github_json(&format!("https://api.github.com/repos/{FIRMWARE_REPO}/releases/latest")) {
         Ok(rel) => {
             let files = dfu_links(&rel["assets"], "browser_download_url");
             if !files.is_empty() {
-                log(format!("Latest release: {} ({})", rel["name"].as_str().unwrap_or(""), rel["tag_name"].as_str().unwrap_or("?")), 0);
-                return Ok(files);
+                let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
+                log(format!("Latest release: {} ({tag})", rel["name"].as_str().unwrap_or("")), 0);
+                return Ok((tag, files));
             }
         }
         Err(e) => log(format!("No firmware release found ({e}), using the repository's Binary Files folder."), 1),
     }
     let list = github_json(&format!("https://api.github.com/repos/{FIRMWARE_REPO}/contents/Binary%20Files"))?;
-    Ok(dfu_links(&list, "download_url"))
+    Ok((String::new(), dfu_links(&list, "download_url")))
+}
+
+/// Tag of the latest firmware release on GitHub (to tell whether downloaded files are outdated).
+pub fn latest_firmware_tag() -> Result<String, String> {
+    let rel = github_json(&format!("https://api.github.com/repos/{FIRMWARE_REPO}/releases/latest"))?;
+    rel["tag_name"].as_str().map(str::to_string).ok_or_else(|| "Unexpected answer from GitHub".into())
+}
+
+/// What the last download put into the firmware folder: `release.txt` holds the release tag on the
+/// first line and the downloaded file names after it.
+pub struct DownloadedRelease {
+    pub tag: String,
+    pub files: Vec<String>,
+}
+
+pub fn read_downloaded_release(dir: &std::path::Path) -> Option<DownloadedRelease> {
+    let text = std::fs::read_to_string(dir.join("release.txt")).ok()?;
+    let mut lines = text.lines();
+    let tag = lines.next()?.trim().to_string();
+    Some(DownloadedRelease { tag, files: lines.map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect() })
 }
 
 fn download_latest(dir: &PathBuf, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     log(format!("Asking GitHub for the latest CANable 2.5 firmware ({FIRMWARE_REPO})…"), 0);
-    let files = latest_firmware(log)?;
+    let (tag, files) = latest_firmware(log)?;
     if files.is_empty() {
         return Err("GitHub returned no DFU files.".into());
     }
@@ -899,6 +921,12 @@ fn download_latest(dir: &PathBuf, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, S
         dfufile::parse(&bytes).map_err(|e| format!("{name}: {e}"))?;
         std::fs::write(dir.join(name), &bytes).map_err(|e| e.to_string())?;
     }
+    let mut record = format!("{tag}\n");
+    for (name, _) in &files {
+        record.push_str(name);
+        record.push('\n');
+    }
+    let _ = std::fs::write(dir.join("release.txt"), record);
     prog(1.0, "Done".into());
     log(format!("{n} firmware files downloaded to {}", dir.display()), 0);
     Ok(())

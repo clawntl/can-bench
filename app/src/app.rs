@@ -192,6 +192,14 @@ pub struct App {
     fw_auto: bool,
     /// scroll the file list to the selected file (after an automatic selection)
     fw_scroll: bool,
+    /// latest firmware release on GitHub (asked once when the Firmware page is first shown)
+    fw_latest_tag: Option<String>,
+    fw_tag_rx: Option<Receiver<Result<String, String>>>,
+    fw_tag_asked: bool,
+    /// Flash was clicked on an outdated file: (file's release, latest release)
+    fw_prompt: Option<(String, String)>,
+    /// flash this file (name, leave DFU) once the download that is running has finished
+    fw_flash_after: Option<(String, bool)>,
     /// adapter photos, decoded on first use
     photo_tex: std::collections::HashMap<&'static str, egui::TextureHandle>,
     /// adapters seen before, so they are recognised in DFU mode
@@ -243,6 +251,8 @@ struct Upd {
     window: bool,
     /// check at start (saved in update-check.txt)
     auto: bool,
+    /// the window has been opened once for a new version (so it does not pop up again)
+    prompted: bool,
 }
 
 fn known_adapters_file() -> PathBuf {
@@ -339,6 +349,11 @@ impl App {
             fw_board_key: None,
             fw_auto: false,
             fw_scroll: false,
+            fw_latest_tag: None,
+            fw_tag_rx: None,
+            fw_tag_asked: false,
+            fw_prompt: None,
+            fw_flash_after: None,
             photo_tex: Default::default(),
             fw_known: fwmatch::Known::load(&known_adapters_file()),
             fw_detect_tried: HashSet::new(),
@@ -424,6 +439,11 @@ impl App {
         for e in evs {
             match e {
                 update::Ev::Checked(Ok(rel)) => {
+                    // a new version found (at start or by hand): show it once
+                    if rel.newer() && !self.upd.prompted {
+                        self.upd.prompted = true;
+                        self.upd.window = true;
+                    }
                     self.upd.status = Some(if rel.newer() {
                         (format!("Version {} is available (you have {}).", rel.version, update::VERSION), false)
                     } else {
@@ -459,80 +479,135 @@ impl App {
         }
     }
 
+    fn logo_texture(&mut self) -> egui::TextureHandle {
+        if let Some(t) = self.photo_tex.get("logo") {
+            return t.clone();
+        }
+        let img = image::load_from_memory(include_bytes!("../assets/icon-256.png")).map(|i| i.into_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+        let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+        let t = self.ctx.load_texture("logo", ci, egui::TextureOptions::LINEAR);
+        self.photo_tex.insert("logo", t.clone());
+        t
+    }
+
     fn update_window(&mut self, ctx: &egui::Context) {
         let mut open = self.upd.window;
-        egui::Window::new("Updates").open(&mut open).collapsible(false).resizable(true).default_width(460.0).show(ctx, |ui| {
-            let kind = update::install_kind();
-            ui.label(format!("CAN Bench {} ({})", update::VERSION, kind.describe()));
-            ui.hyperlink_to("github.com/clawntl/can-bench/releases", format!("https://github.com/{}/releases", update::REPO));
-            ui.add_space(6.0);
-            if let Some((s, err)) = &self.upd.status {
-                ui.label(RichText::new(s).color(if *err { C_ERR() } else { C_TEXT() }));
-            }
-            if let Some((p, s)) = &self.upd.progress {
-                ui.add(egui::ProgressBar::new(*p).text(s.as_str()));
-            }
-            let newer = self.upd.latest.as_ref().filter(|r| r.newer()).cloned();
-            if let Some(rel) = &newer {
-                if !rel.notes.trim().is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(format!("What's new in {}", rel.tag)).strong());
-                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                        ui.label(RichText::new(rel.notes.trim()).small());
+        let logo = self.logo_texture();
+        let kind = update::install_kind();
+        let busy = self.upd.rx.is_some();
+        let newer = self.upd.latest.as_ref().filter(|r| r.newer()).cloned();
+        egui::Window::new("CAN Bench updates")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size([520.0, 0.0])
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 70.0])
+            .show(ctx, |ui| {
+                // who and what
+                ui.horizontal(|ui| {
+                    ui.image((logo.id(), egui::vec2(52.0, 52.0)));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("CAN Bench").strong().size(20.0));
+                        ui.label(RichText::new(format!("Version {} · {}", update::VERSION, kind.describe())).color(C_TIME()));
                     });
-                }
-            }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let busy = self.upd.rx.is_some();
+                });
+                ui.add_space(8.0);
+
+                // status
                 if self.upd.installed {
-                    if ui.button(RichText::new("⟳  Restart now").strong()).clicked() {
-                        match update::restart() {
-                            Ok(()) => {
-                                self.close();
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                            Err(e) => self.upd.status = Some((e, true)),
-                        }
-                    }
+                    fw_banner(ui, "✔  Update installed. Restart CAN Bench to use it.", Kind::Rx);
                 } else if let Some(rel) = &newer {
-                    let can = rel.asset(kind).is_some();
-                    let b = egui::Button::new(RichText::new(format!("⬇  Install {}", rel.version)).strong()).fill(th((190, 225, 195), (40, 95, 55)));
-                    let r = ui.add_enabled(!busy && can, b);
-                    let r = if can {
-                        r.on_hover_text(match kind {
-                            update::Install::WindowsSetup => "Downloads the installer and runs it; CAN Bench closes and restarts",
-                            update::Install::Pacman => "Downloads the package and installs it with pacman (asks for your password)",
-                            _ => "Downloads the new version and replaces this one",
-                        })
-                    } else {
-                        r.on_disabled_hover_text("This release has no download for this installation; use the release page")
-                    };
-                    if r.clicked() {
-                        if self.link.is_some() {
-                            self.stop_periodic();
+                    fw_banner(ui, &format!("⬆  Version {} is available — you have {}.", rel.version, update::VERSION), Kind::Rx);
+                } else if busy {
+                    fw_banner(ui, "Checking GitHub for a new version…", Kind::Info);
+                } else if let Some((s, err)) = &self.upd.status {
+                    fw_banner(ui, s, if *err { Kind::Warn } else { Kind::Info });
+                }
+                if let Some((p, s)) = &self.upd.progress {
+                    ui.add_space(6.0);
+                    ui.add(egui::ProgressBar::new(*p).text(s.as_str()).corner_radius(6.0));
+                }
+
+                // what's new
+                if let Some(rel) = newer.as_ref().filter(|r| !r.notes.trim().is_empty()) {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(format!("What's new in {}", rel.tag)).strong().size(15.0));
+                    egui::Frame::new()
+                        .fill(th((248, 249, 252), (32, 35, 42)))
+                        .stroke(egui::Stroke::new(1.0, th((218, 224, 235), (58, 63, 75))))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical().max_height(280.0).min_scrolled_height(280.0).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                release_notes(ui, &rel.notes);
+                            });
+                        });
+                }
+
+                // actions
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if self.upd.installed {
+                        let b = egui::Button::new(RichText::new("⟳  Restart now").strong().size(15.0).color(Color32::WHITE)).fill(th((40, 140, 70), (45, 125, 70))).min_size(egui::vec2(150.0, 34.0));
+                        if ui.add(b).clicked() {
+                            match update::restart() {
+                                Ok(()) => {
+                                    self.close();
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                                Err(e) => self.upd.status = Some((e, true)),
+                            }
                         }
-                        let c = ctx.clone();
-                        self.upd.installing = true;
-                        self.upd.status = Some((format!("Installing {}…", rel.version), false));
-                        self.upd.rx = Some(update::install(rel.clone(), move || c.request_repaint()));
+                    } else if let Some(rel) = &newer {
+                        let can = rel.asset(kind).is_some();
+                        let b = egui::Button::new(RichText::new(format!("⬇  Install {}", rel.version)).strong().size(15.0).color(Color32::WHITE))
+                            .fill(th((40, 140, 70), (45, 125, 70)))
+                            .min_size(egui::vec2(170.0, 34.0));
+                        let r = ui.add_enabled(!busy && can, b);
+                        let r = if can {
+                            r.on_hover_text(match kind {
+                                update::Install::WindowsSetup => "Downloads the installer and runs it; CAN Bench closes and restarts",
+                                update::Install::Pacman => "Downloads the package and installs it with pacman (asks for your password)",
+                                _ => "Downloads the new version and replaces this one",
+                            })
+                        } else {
+                            r.on_disabled_hover_text("This release has no download for this installation; use the release page")
+                        };
+                        if r.clicked() {
+                            if self.link.is_some() {
+                                self.stop_periodic();
+                            }
+                            let c = ctx.clone();
+                            self.upd.installing = true;
+                            self.upd.status = Some((format!("Installing {}…", rel.version), false));
+                            self.upd.rx = Some(update::install(rel.clone(), move || c.request_repaint()));
+                        }
+                        if !rel.page.is_empty() {
+                            ui.hyperlink_to("Release page", &rel.page);
+                        }
                     }
-                    if !rel.page.is_empty() {
-                        ui.hyperlink_to("Release page", &rel.page);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(!busy && !self.upd.installed, egui::Button::new("⟳  Check now")).clicked() {
+                            self.check_update();
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.checkbox(&mut self.upd.auto, "Check for updates when CAN Bench starts").changed() {
+                        let f = update_check_file();
+                        if let Some(d) = f.parent() {
+                            let _ = std::fs::create_dir_all(d);
+                        }
+                        let _ = std::fs::write(f, if self.upd.auto { "on" } else { "off" });
                     }
-                }
-                if ui.add_enabled(!busy && !self.upd.installed, egui::Button::new("Check now")).clicked() {
-                    self.check_update();
-                }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.hyperlink_to("All releases", format!("https://github.com/{}/releases", update::REPO));
+                    });
+                });
             });
-            if ui.checkbox(&mut self.upd.auto, "Check for updates when CAN Bench starts").changed() {
-                let f = update_check_file();
-                if let Some(d) = f.parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-                let _ = std::fs::write(f, if self.upd.auto { "on" } else { "off" });
-            }
-        });
         if !self.upd.installing {
             self.upd.window = open;
         }
@@ -1048,6 +1123,21 @@ impl App {
             self.refresh();
             self.scan_firmware();
             self.auto_select_firmware();
+            if let Some((name, leave)) = self.fw_flash_after.take() {
+                let fresh = device::read_downloaded_release(&self.own_fw_dir).map(|r| r.tag) == self.fw_latest_tag;
+                let file = self.fw_files.iter().position(|f| f.name == name && f.file.is_some());
+                match (fresh, file) {
+                    (true, Some(i)) => {
+                        self.fw_sel = Some(i);
+                        self.fw_auto = false;
+                        let file = self.fw_files[i].file.clone().unwrap();
+                        let ctx = self.ctx.clone();
+                        self.fw_start(&ctx, FwTask::Flash(file, leave), &format!("Flashing {name}"));
+                    }
+                    (true, None) => self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Err, text: format!("The latest release has no file called {name}; nothing was flashed. Choose a file.") }),
+                    (false, _) => self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Err, text: "The download did not finish; nothing was flashed.".into() }),
+                }
+            }
         }
     }
 
@@ -1060,6 +1150,41 @@ impl App {
             self.fw_known.get(&key).map(|d| d.board.clone())
         })?;
         crate::boards::caps_of(&board).map(|c| (board, c))
+    }
+
+    /// Ask GitHub once for the latest firmware release, in the background.
+    fn check_firmware_release(&mut self) {
+        if !self.fw_tag_asked && self.shot.is_none() {
+            self.fw_tag_asked = true;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let c = self.ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(device::latest_firmware_tag());
+                c.request_repaint();
+            });
+            self.fw_tag_rx = Some(rx);
+        }
+        if let Some(Ok(r)) = self.fw_tag_rx.as_ref().map(|rx| rx.try_recv()) {
+            self.fw_tag_rx = None;
+            self.fw_latest_tag = r.ok();
+        }
+    }
+
+    /// (release of the downloaded files, latest release) when a newer release exists for files that
+    /// came from GitHub. None for files the user added, or while the latest release is unknown.
+    fn fw_outdated(&self, f: Option<&FwFile>) -> Option<(String, String)> {
+        let latest = self.fw_latest_tag.clone()?;
+        let downloaded = device::read_downloaded_release(&self.own_fw_dir);
+        let ours = |name: &str| match &downloaded {
+            Some(r) => r.files.iter().any(|n| n == name),
+            None => name.starts_with("Candlelight2.5 - ") || name.starts_with("Slcan2.5 - "),
+        };
+        let from_github = match f {
+            Some(f) => f.path.parent() == Some(self.own_fw_dir.as_path()) && ours(&f.name),
+            None => self.fw_files.iter().any(|f| f.path.parent() == Some(self.own_fw_dir.as_path()) && ours(&f.name)),
+        };
+        let local = downloaded.map(|r| r.tag).filter(|t| !t.is_empty());
+        (from_github && local.as_deref() != Some(latest.as_str())).then(|| (local.unwrap_or_else(|| "an earlier download".into()), latest))
     }
 
     /// Same firmware type as the adapter runs now, for its board and processor.
@@ -1099,7 +1224,7 @@ impl App {
                             ui.add_space(box_h - size.y); // side by side: align the photos at the bottom
                         }
                         ui.image((t.id(), size));
-                        ui.label(RichText::new(*caption).small().color(C_TIME()));
+                        ui.label(RichText::new(*caption).color(C_TIME()));
                     });
                 }
             });
@@ -1120,18 +1245,24 @@ impl App {
             return;
         };
         let photos = if photos.is_empty() { std::slice::from_ref(&crate::photos::UNKNOWN) } else { photos };
-        ui.add_space(8.0);
-        ui.label(RichText::new(title).strong());
+        fw_card(ui, |ui| {
+        ui.label(RichText::new(title).strong().size(15.0));
         if !hint.is_empty() {
-            ui.label(RichText::new(hint).small().color(C_TIME()));
+            ui.label(RichText::new(hint).color(C_TIME()));
         }
-        // the panel grows with its content, so never ask for more than its usual width
+        ui.add_space(4.0);
+        // the panel grows with its content, so never ask for more than its usual width;
+        // and the column does not scroll, so the photos shrink to the height that is left
         let avail = ui.available_width().min(370.0);
-        match photos.len() {
-            1 => self.show_photos(ui, photos, avail.min(300.0), 1),
-            2 => self.show_photos(ui, photos, (avail - 12.0) / 2.0, 2),
-            _ => self.show_photos(ui, photos, (avail - 24.0) / 3.0, 3),
-        }
+        let per_row = match photos.len() { 1 => 1, 2 | 4 => 2, _ => 3 };
+        let rows = photos.len().div_ceil(per_row) as f32;
+        let gap = 8.0 * (per_row as f32 - 1.0);
+        let by_width = if per_row == 1 { avail.min(320.0) } else { (avail - gap) / per_row as f32 };
+        let caption_h = if per_row > 1 { 46.0 } else { 24.0 };
+        let by_height = ((ui.available_height() - 14.0) / rows - caption_h) / 0.62;
+        let w = by_width.min(by_height).max(40.0);
+        self.show_photos(ui, photos, w, per_row);
+        });
     }
 
     /// Selects the file that matches the adapter, unless the user picked one.
@@ -1184,6 +1315,125 @@ fn baud_text(b: u32) -> String {
     }
 }
 
+/// Release notes (GitHub Markdown) as readable text: headings, bullets (with their wrapped lines
+/// joined), tables; emphasis and code marks removed.
+fn release_notes(ui: &mut egui::Ui, md: &str) {
+    enum Block {
+        Heading(String),
+        Bullet(usize, String),
+        Para(String),
+        Table(String),
+        Gap,
+    }
+    let clean = |t: &str| t.replace("**", "").replace(['`', '*'], "").replace("\\", "");
+    let mut blocks: Vec<Block> = Vec::new();
+    for line in md.lines() {
+        let t = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        if t.is_empty() {
+            blocks.push(Block::Gap);
+        } else if let Some(h) = t.strip_prefix('#') {
+            blocks.push(Block::Heading(clean(h.trim_start_matches('#').trim())));
+        } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+            blocks.push(Block::Bullet(indent, clean(item)));
+        } else if t.starts_with('|') {
+            if !t.trim_start_matches('|').trim_start().starts_with("---") {
+                blocks.push(Block::Table(clean(t)));
+            }
+        } else {
+            // a wrapped line continues the bullet or paragraph above it
+            match blocks.last_mut() {
+                Some(Block::Bullet(_, text)) | Some(Block::Para(text)) => {
+                    text.push(' ');
+                    text.push_str(&clean(t));
+                }
+                _ => blocks.push(Block::Para(clean(t))),
+            }
+        }
+    }
+    for b in blocks {
+        match b {
+            Block::Gap => ui.add_space(4.0),
+            Block::Heading(h) => {
+                ui.add_space(2.0);
+                ui.label(RichText::new(h).strong().size(14.5));
+            }
+            Block::Bullet(indent, text) => {
+                ui.horizontal_top(|ui| {
+                    ui.add_space(indent as f32 * 4.0);
+                    ui.label("•");
+                    ui.add(egui::Label::new(text).wrap());
+                });
+            }
+            Block::Para(text) => {
+                ui.add(egui::Label::new(text).wrap());
+            }
+            Block::Table(row) => {
+                let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+                ui.horizontal_wrapped(|ui| {
+                    for (k, c) in cells.iter().enumerate() {
+                        if k > 0 {
+                            ui.label(RichText::new("·").color(C_TIME()));
+                        }
+                        ui.label(*c);
+                    }
+                });
+            }
+        }
+    }
+}
+
+// ---- Firmware page building blocks ------------------------------------------------------------
+
+/// A rounded white (dark: slate) card, full width.
+fn fw_card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(th((255, 255, 255), (40, 44, 53)))
+        .stroke(egui::Stroke::new(1.0, th((218, 224, 235), (58, 63, 75))))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// "① Title" heading of a card.
+fn fw_step(ui: &mut egui::Ui, n: &str, title: &str) {
+    ui.horizontal(|ui| {
+        let accent = th((45, 90, 170), (110, 160, 240));
+        let (r, painter) = ui.allocate_painter(egui::vec2(24.0, 24.0), egui::Sense::hover());
+        painter.circle_filled(r.rect.center(), 12.0, accent);
+        painter.text(r.rect.center(), egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(14.0), Color32::WHITE);
+        ui.label(RichText::new(title).strong().size(17.0).color(accent));
+    });
+    ui.add_space(4.0);
+}
+
+/// A small coloured pill with text.
+fn fw_chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
+    egui::Frame::new()
+        .fill(bg)
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| ui.label(RichText::new(text).color(fg)))
+        .response
+}
+
+/// A full-width coloured note (success / warning / info).
+fn fw_banner(ui: &mut egui::Ui, text: &str, kind: Kind) {
+    let (fg, bg) = match kind {
+        Kind::Rx => (th((20, 105, 45), (140, 225, 160)), th((223, 244, 228), (30, 62, 40))),
+        Kind::Warn => (th((150, 80, 0), (250, 195, 120)), th((255, 241, 220), (70, 52, 25))),
+        _ => (th((40, 70, 140), (150, 185, 245)), th((228, 236, 252), (35, 48, 75))),
+    };
+    egui::Frame::new().fill(bg).corner_radius(6.0).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(text).color(fg));
+    });
+}
+
 fn group(ui: &mut egui::Ui, title: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::group(ui.style())
         .fill(th((246, 248, 252), (36, 40, 48)))
@@ -1216,9 +1466,11 @@ impl eframe::App for App {
             .frame(egui::Frame::new().fill(Color32::from_rgb(34, 52, 92)).inner_margin(egui::Margin::symmetric(12, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    let logo = self.logo_texture();
+                    egui::Frame::new().fill(Color32::from_rgb(232, 238, 250)).corner_radius(8.0).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
+                        ui.image((logo.id(), egui::vec2(28.0, 28.0)));
+                    });
                     ui.label(RichText::new("CAN Bench").size(20.0).strong().color(Color32::WHITE));
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("CANable 2.5 terminal & firmware updater").color(Color32::from_rgb(180, 195, 225)));
                     ui.add_space(24.0);
                     for (t, name) in [(Tab::Terminal, "📟  CAN Terminal"), (Tab::Device, "🧩  Device"), (Tab::Firmware, "⬆  Firmware Update")] {
                         let on = self.tab == t;
@@ -1237,8 +1489,15 @@ impl eframe::App for App {
                                 }
                             }
                             None => {
-                                let b = egui::Button::new(RichText::new(format!("v{}", update::VERSION)).color(Color32::from_rgb(180, 195, 225))).frame(false);
-                                if ui.add(b).on_hover_text("Version and updates").clicked() {
+                                let text = if self.upd.rx.is_some() && !self.upd.installing {
+                                    format!("ⓘ  v{} · checking…", update::VERSION)
+                                } else {
+                                    format!("ⓘ  v{} · Updates", update::VERSION)
+                                };
+                                let b = egui::Button::new(RichText::new(text).color(Color32::WHITE))
+                                    .fill(Color32::from_rgb(55, 76, 125))
+                                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(110, 135, 190)));
+                                if ui.add(b).on_hover_text("Version, release notes and updates").clicked() {
                                     self.upd.window = true;
                                 }
                             }
@@ -1617,18 +1876,99 @@ impl App {
         });
     }
 
+    /// "Newer firmware available" question after clicking Flash on an outdated file.
+    fn outdated_prompt(&mut self, ctx: &egui::Context) {
+        let Some((local, latest)) = self.fw_prompt.clone() else { return };
+        let Some(f) = self.fw_sel.and_then(|i| self.fw_files.get(i)) else {
+            self.fw_prompt = None;
+            return;
+        };
+        let (name, file, leave) = (f.name.clone(), f.file.clone(), self.fw_leave);
+        let mut choice = 0;
+        egui::Modal::new(egui::Id::unique("fw_outdated")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new("Newer firmware available").strong().size(18.0));
+            ui.add_space(6.0);
+            ui.label(format!("{name} comes from {local}. The latest release is {latest}."));
+            ui.label(RichText::new("Download the latest files first, then flash the same board's file from it?").color(C_TIME()));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(RichText::new(format!("⬇  Download {latest} and flash")).strong().color(Color32::WHITE)).fill(th((40, 140, 70), (45, 125, 70)))).clicked() {
+                    choice = 1;
+                }
+                if ui.button("Flash this file anyway").clicked() {
+                    choice = 2;
+                }
+                if ui.button("Cancel").clicked() {
+                    choice = 3;
+                }
+            });
+        });
+        match choice {
+            1 => {
+                self.fw_prompt = None;
+                self.fw_flash_after = Some((name, leave));
+                let d = self.own_fw_dir.clone();
+                self.fw_start(ctx, FwTask::DownloadLatest(d), &format!("Downloading firmware {latest}"));
+            }
+            2 => {
+                self.fw_prompt = None;
+                if let Some(file) = file {
+                    self.fw_start(ctx, FwTask::Flash(file, leave), &format!("Flashing {name}"));
+                }
+            }
+            3 => self.fw_prompt = None,
+            _ => {}
+        }
+    }
+
     fn firmware_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if self.shot.is_none() {
             self.detect_adapter(ctx);
         }
+        self.check_firmware_release();
+        self.outdated_prompt(ctx);
         let busy = self.fw_busy();
-        egui::Panel::bottom("fwlog").resizable(true).default_size(210.0).frame(egui::Frame::new().inner_margin(egui::Margin::same(10)).fill(th((236, 240, 247), (30, 33, 40)))).show(ui, |ui| {
-            if let Some((p, s)) = &self.fw_progress {
-                ui.add(egui::ProgressBar::new(*p).text(s.as_str()).show_percentage());
-            } else {
-                ui.add(egui::ProgressBar::new(0.0).text("Idle"));
-            }
-            egui::Frame::new().fill(th((255, 255, 255), (20, 22, 27))).stroke(egui::Stroke::new(1.0, th((190, 198, 215), (70, 76, 90)))).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+        let page_bg = th((241, 244, 249), (28, 31, 38));
+
+        // ---- how it works: three steps across the top ------------------------------------------
+        egui::Panel::top("fwsteps").frame(egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 0 }).fill(page_bg)).show(ui, |ui| {
+            ui.columns(3, |cols| {
+                let steps = [
+                    ("1", "Adapter", "Pick it and click Enter DFU mode."),
+                    ("2", "Firmware file", "Choose the file for your board: Candlelight = USB, Slcan = serial port."),
+                    ("3", "Flash", "Erased, written and verified, then it restarts. A failed update can simply be repeated."),
+                ];
+                for (col, (n, title, text)) in cols.iter_mut().zip(steps) {
+                    egui::Frame::new()
+                        .fill(th((228, 236, 250), (36, 45, 64)))
+                        .corner_radius(8.0)
+                        .inner_margin(egui::Margin::symmetric(10, 6))
+                        .show(col, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                let accent = th((45, 90, 170), (110, 160, 240));
+                                let (r, painter) = ui.allocate_painter(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                                painter.circle_filled(r.rect.center(), 11.0, accent);
+                                painter.text(r.rect.center(), egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(13.0), Color32::WHITE);
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(title).strong().color(accent));
+                                    ui.label(RichText::new(text).color(C_TEXT()));
+                                });
+                            });
+                        });
+                }
+            });
+        });
+
+        // ---- log at the bottom -------------------------------------------------------------
+        egui::Panel::bottom("fwlog").resizable(true).default_size(150.0).frame(egui::Frame::new().inner_margin(egui::Margin::same(12)).fill(page_bg)).show(ui, |ui| {
+            match &self.fw_progress {
+                Some((p, s)) => ui.add(egui::ProgressBar::new(*p).text(s.as_str()).show_percentage().corner_radius(6.0)),
+                None => ui.add(egui::ProgressBar::new(0.0).text(if busy { "Working…" } else { "Idle" }).corner_radius(6.0)),
+            };
+            ui.add_space(6.0);
+            fw_card(ui, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
                     if self.fw_log.is_empty() {
                         ui.label(RichText::new("Firmware messages appear here.").color(C_TIME()));
@@ -1643,12 +1983,15 @@ impl App {
             });
         });
 
-        egui::Panel::left("fwdev").default_size(390.0).resizable(true).frame(egui::Frame::new().inner_margin(egui::Margin::same(10)).fill(th((244, 246, 251), (34, 37, 45)))).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.label(RichText::new("1.  Adapter").strong().size(16.0).color(th((40, 70, 140), (130, 170, 240))));
+        // ---- left: the adapter ---------------------------------------------------------------
+        egui::Panel::left("fwdev").default_size(400.0).resizable(true).frame(egui::Frame::new().inner_margin(egui::Margin::same(12)).fill(page_bg)).show(ui, |ui| {
+            let sel = self.selected();
+            let in_dfu = matches!(sel, Some(AdapterRef::Bootloader { .. }));
+            fw_card(ui, |ui| {
+                fw_step(ui, "1", "Adapter");
                 ui.horizontal(|ui| {
                     let text = self.adapters.get(self.sel).map(|a| a.label().to_string()).unwrap_or_else(|| "No adapter found".into());
-                    egui::ComboBox::from_id_salt("fwadapter").width(290.0).selected_text(text).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("fwadapter").width(ui.available_width() - 44.0).selected_text(text).show_ui(ui, |ui| {
                         for (i, a) in self.adapters.iter().enumerate() {
                             if ui.selectable_value(&mut self.sel, i, a.label()).clicked() {
                                 self.fw_board = None;
@@ -1659,30 +2002,34 @@ impl App {
                             }
                         }
                     });
-                    if ui.button("⟳").on_hover_text("Refresh").clicked() {
+                    if ui.add_sized([32.0, 24.0], egui::Button::new("⟳")).on_hover_text("Search for adapters again").clicked() {
                         self.refresh();
                     }
                 });
-                let sel = self.selected();
-                let in_dfu = matches!(sel, Some(AdapterRef::Bootloader { .. }));
-                ui.add_space(4.0);
-                ui.label(RichText::new(match &sel {
-                    None => "Connect a CANable adapter by USB.".to_string(),
-                    Some(AdapterRef::Bootloader { .. }) => "Firmware update mode (DFU): ready to flash.".to_string(),
-                    Some(_) => "Normal mode: switch to DFU mode to flash it.".to_string(),
-                }).color(if in_dfu { C_RX() } else { C_TEXT() }));
+                ui.add_space(6.0);
+                let (txt, fg, bg) = match &sel {
+                    None => ("Not connected: plug in a CANable", C_TIME(), th((233, 236, 242), (50, 54, 64))),
+                    Some(AdapterRef::Bootloader { .. }) => ("DFU mode · ready to flash", th((20, 105, 45), (140, 225, 160)), th((223, 244, 228), (30, 62, 40))),
+                    Some(_) => ("Firmware running · enter DFU mode to flash", th((40, 70, 140), (150, 185, 245)), th((228, 236, 252), (35, 48, 75))),
+                };
+                fw_chip(ui, txt, fg, bg);
                 if let Some(d) = &self.fw_board {
                     if !d.board.is_empty() {
-                        let what = if in_dfu { "Detected before DFU mode" } else { "Running" };
-                        ui.label(RichText::new(format!("{what}: {}", d.describe())).color(C_INFO()));
+                        let what = if in_dfu { "Recognised" } else { "Running" };
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(format!("{what}:")).strong().color(C_TEXT()));
+                            ui.label(RichText::new(d.describe()).color(C_TEXT()));
+                        });
                     }
                 } else if in_dfu {
-                    ui.label(RichText::new("Board unknown: pick the firmware for your board yourself, or switch to DFU mode from CAN Bench next time so it can recognise the adapter.").small().color(C_TIME()));
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Board unknown: choose the firmware for your board yourself. Next time, use Enter DFU mode here so CAN Bench can recognise it.").color(C_TIME()));
                 }
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.add_enabled_ui(!busy && sel.is_some(), |ui| {
+                    let w = egui::vec2((ui.available_width() - 8.0) / 2.0, 30.0);
                     egui::Grid::new("fwbtn").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
-                        let w = egui::vec2(175.0, 28.0);
                         if ui.add_sized(w, egui::Button::new("ℹ  Show details")).clicked() {
                             let a = sel.clone().unwrap();
                             self.fw_start(ctx, FwTask::Describe(a), "Reading adapter details…");
@@ -1693,7 +2040,7 @@ impl App {
                             self.fw_start(ctx, FwTask::Identify(a, self.fw_identify), "Identify");
                         }
                         ui.end_row();
-                        if ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new("⬇  Enter DFU mode").fill(th((255, 236, 200), (110, 80, 30))))).inner.on_hover_text("Switch the adapter into firmware update mode (no jumper needed with CANable 2.5 firmware)").clicked() {
+                        if ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new(RichText::new("⬇  Enter DFU mode").strong()).fill(th((255, 232, 190), (110, 80, 30))))).inner.on_hover_text("Switch the adapter into firmware update mode (no jumper needed with CANable 2.5 firmware)").clicked() {
                             let a = sel.clone().unwrap();
                             self.fw_start(ctx, FwTask::EnterDfu(a), "Enter DFU mode");
                         }
@@ -1716,82 +2063,78 @@ impl App {
                         ui.end_row();
                     });
                 });
-                self.adapter_photo_panel(ui, in_dfu);
-                ui.add_space(10.0);
-                ui.separator();
-                ui.label(RichText::new("How it works").strong());
-                ui.label(RichText::new(
-                    "1. Pick your adapter and click 'Enter DFU mode'.\n\
-                     2. Pick the firmware made for your board (Slcan = COM port, Candlelight = USB).\n\
-                     3. Click 'Flash firmware'. It is erased, written and verified, then the adapter restarts.\n\
-                     The STM32 bootloader cannot be damaged, so a failed update can simply be repeated.",
-                ).small().color(th((70, 75, 90), (175, 180, 195))));
             });
+            ui.add_space(10.0);
+            self.adapter_photo_panel(ui, in_dfu);
         });
 
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("2.  Firmware file").strong().size(16.0).color(th((40, 70, 140), (130, 170, 240))));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(!busy, egui::Button::new("🌐 Get latest from GitHub")).on_hover_text("Download the newest CANable 2.5 .dfu files").clicked() {
-                        let d = self.own_fw_dir.clone();
-                        self.fw_start(ctx, FwTask::DownloadLatest(d), "Downloading the latest firmware");
-                    }
-                    if ui.button("➕ Add file…").on_hover_text("Copy a .dfu or .bin file into the firmware folder").clicked() {
-                        if let Some(p) = rfd::FileDialog::new().add_filter("Firmware", &["dfu", "bin"]).pick_file() {
-                            let _ = std::fs::create_dir_all(&self.own_fw_dir);
-                            if let Some(n) = p.file_name() {
-                                if let Err(e) = std::fs::copy(&p, self.own_fw_dir.join(n)) {
-                                    self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Err, text: format!("Copy failed: {e}") });
+        // ---- right: the firmware file ----------------------------------------------------------
+        egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin::same(12)).fill(page_bg)).show(ui, |ui| {
+            fw_card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    fw_step(ui, "2", "Firmware file");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(!busy, egui::Button::new(RichText::new("🌐  Get latest from GitHub").strong())).on_hover_text("Download the newest CANable 2.5 .dfu files").clicked() {
+                            let d = self.own_fw_dir.clone();
+                            self.fw_start(ctx, FwTask::DownloadLatest(d), "Downloading the latest firmware");
+                        }
+                        if ui.button("➕  Add file…").on_hover_text("Copy a .dfu or .bin file into the firmware folder").clicked() {
+                            if let Some(p) = rfd::FileDialog::new().add_filter("Firmware", &["dfu", "bin"]).pick_file() {
+                                let _ = std::fs::create_dir_all(&self.own_fw_dir);
+                                if let Some(n) = p.file_name() {
+                                    if let Err(e) = std::fs::copy(&p, self.own_fw_dir.join(n)) {
+                                        self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Err, text: format!("Copy failed: {e}") });
+                                    }
                                 }
+                                self.scan_firmware();
                             }
+                        }
+                        if ui.button("⟳").on_hover_text("Rescan the firmware folders").clicked() {
                             self.scan_firmware();
                         }
-                    }
-                    if ui.button("⟳").on_hover_text("Rescan the firmware folders").clicked() {
-                        self.scan_firmware();
-                    }
-                    if ui.button("📂").on_hover_text("Open the firmware folder").clicked() {
-                        let _ = std::fs::create_dir_all(&self.own_fw_dir);
-                        let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(&self.own_fw_dir).spawn();
-                    }
-                });
-            });
-            let dirs: Vec<String> = self.fw_dirs.iter().map(|d| d.display().to_string()).collect();
-            ui.label(RichText::new(format!("Folders: {}", dirs.join("  |  "))).small().color(C_TIME()));
-            if let Some(d) = self.fw_board.clone().filter(|d| !d.board.is_empty()) {
-                let sel = self.fw_sel.and_then(|i| self.fw_files.get(i));
-                let (text, col) = match sel {
-                    Some(f) if self.fw_auto => (format!("✔ Selected for your adapter ({}): {}", d.describe(), f.name), C_RX()),
-                    _ if !self.fw_files.iter().any(|f| self.fw_matches(f)) => (
-                        format!("No {} file for your adapter ({}) yet: click 'Get latest from GitHub'.", d.kind, d.describe()),
-                        C_WARN(),
-                    ),
-                    _ => (format!("Your adapter: {}. Files marked ✔ fit it.", d.describe()), C_INFO()),
-                };
-                ui.label(RichText::new(text).color(col));
-            }
-            ui.add_space(4.0);
-            egui::Frame::new().fill(th((255, 255, 255), (20, 22, 27))).stroke(egui::Stroke::new(1.0, th((190, 198, 215), (70, 76, 90)))).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                ui.set_min_height((ui.available_height() - 60.0).max(120.0));
-                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - 50.0).show(ui, |ui| {
-                    // first photo of each file's board, for the thumbnail column
-                    let thumbs: Vec<Option<(egui::TextureHandle, &'static [crate::photos::Photo])>> = (0..self.fw_files.len())
-                        .map(|i| {
-                            let photos = crate::photos::for_board(&self.fw_files[i].board);
-                            photos.first().map(|p| (self.photo_texture(p), photos))
-                        })
-                        .collect();
-                    let mut hover_tex: Vec<(&'static [crate::photos::Photo], Vec<egui::TextureHandle>)> = Vec::new();
-                    for t in thumbs.iter().flatten() {
-                        if !hover_tex.iter().any(|(p, _)| std::ptr::eq(*p, t.1)) {
-                            let all = t.1.iter().map(|p| self.photo_texture(p)).collect();
-                            hover_tex.push((t.1, all));
+                        let dirs: Vec<String> = self.fw_dirs.iter().map(|d| d.display().to_string()).collect();
+                        if ui.button("📂").on_hover_text(format!("Open the firmware folder\n{}", dirs.join("\n"))).clicked() {
+                            let _ = std::fs::create_dir_all(&self.own_fw_dir);
+                            let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(&self.own_fw_dir).spawn();
                         }
+                    });
+                });
+                if let Some(d) = self.fw_board.clone().filter(|d| !d.board.is_empty()) {
+                    let sel = self.fw_sel.and_then(|i| self.fw_files.get(i));
+                    match sel {
+                        Some(f) if self.fw_auto => fw_banner(ui, &format!("✔  Selected for your adapter ({}): {}", d.describe(), f.name), Kind::Rx),
+                        _ if !self.fw_files.iter().any(|f| self.fw_matches(f)) => {
+                            fw_banner(ui, &format!("No {} file for your adapter ({}) yet: click Get latest from GitHub.", d.kind, d.describe()), Kind::Warn)
+                        }
+                        _ => fw_banner(ui, &format!("Your adapter: {}. Files marked ✔ fit it.", d.describe()), Kind::Info),
                     }
-                    egui::Grid::new("fwfiles").striped(true).num_columns(6).spacing([14.0, 4.0]).show(ui, |ui| {
+                    ui.add_space(6.0);
+                }
+
+                if let Some((local, latest)) = self.fw_outdated(None) {
+                    fw_banner(ui, &format!("Newer firmware is available: {latest} (your files: {local}). Click Get latest from GitHub."), Kind::Warn);
+                    ui.add_space(6.0);
+                }
+
+                // the list
+                let list_h = (ui.available_height() - 70.0).max(140.0);
+                let thumbs: Vec<Option<(egui::TextureHandle, &'static [crate::photos::Photo])>> = (0..self.fw_files.len())
+                    .map(|i| {
+                        let photos = crate::photos::for_board(&self.fw_files[i].board);
+                        photos.first().map(|p| (self.photo_texture(p), photos))
+                    })
+                    .collect();
+                let mut hover_tex: Vec<(&'static [crate::photos::Photo], Vec<egui::TextureHandle>)> = Vec::new();
+                for t in thumbs.iter().flatten() {
+                    if !hover_tex.iter().any(|(p, _)| std::ptr::eq(*p, t.1)) {
+                        let all = t.1.iter().map(|p| self.photo_texture(p)).collect();
+                        hover_tex.push((t.1, all));
+                    }
+                }
+                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(list_h).min_scrolled_height(list_h).show(ui, |ui| {
+                    egui::Grid::new("fwfiles").striped(true).num_columns(6).spacing([16.0, 8.0]).min_row_height(36.0).show(ui, |ui| {
                         for h in ["", "Firmware", "Board", "Processor", "Size", ""] {
-                            ui.label(RichText::new(h).strong());
+                            ui.label(RichText::new(h).strong().color(C_TIME()));
                         }
                         ui.end_row();
                         let mut clicked = None;
@@ -1799,15 +2142,15 @@ impl App {
                             match &thumbs[i] {
                                 Some((t, photos)) => {
                                     let [w, h] = t.size();
-                                    let th_h = 26.0;
-                                    let size = egui::vec2((th_h * w as f32 / h as f32).min(64.0), th_h);
-                                    let r = ui.add(egui::Image::new((t.id(), size)).sense(egui::Sense::click()));
+                                    let th_h = 32.0;
+                                    let size = egui::vec2((th_h * w as f32 / h as f32).min(76.0), th_h);
+                                    let r = ui.add_sized([76.0, th_h], egui::Image::new((t.id(), size)).sense(egui::Sense::click()));
                                     let all = hover_tex.iter().find(|(p, _)| std::ptr::eq(*p, *photos)).map(|(_, v)| v.clone()).unwrap_or_default();
                                     let r = r.on_hover_ui(|ui| {
                                         for (tex, p) in all.iter().zip(photos.iter()) {
                                             let [w, h] = tex.size();
-                                            ui.image((tex.id(), egui::vec2(240.0, 240.0 * h as f32 / w as f32)));
-                                            ui.label(RichText::new(p.caption).small());
+                                            ui.image((tex.id(), egui::vec2(260.0, 260.0 * h as f32 / w as f32)));
+                                            ui.label(RichText::new(p.caption).color(C_TIME()));
                                         }
                                     });
                                     if r.clicked() {
@@ -1819,12 +2162,11 @@ impl App {
                                 }
                             }
                             let m = self.fw_matches(f);
-                            let label = if f.kind.is_empty() { f.name.clone() } else { f.kind.clone() };
-                            let mut rt = RichText::new(label);
-                            if m {
-                                rt = rt.strong().color(C_RX());
-                            }
-                            let row = ui.selectable_label(self.fw_sel == Some(i), rt).on_hover_text(f.path.display().to_string());
+                            // firmware type as a selectable tag: Candlelight blue, Slcan purple
+                            let candle = f.kind.starts_with("Candlelight");
+                            let label = if f.kind.is_empty() { f.name.clone() } else if candle { "Candlelight".into() } else { "Slcan".into() };
+                            let tint = if candle { th((40, 90, 170), (130, 175, 245)) } else { th((130, 60, 150), (210, 150, 230)) };
+                            let row = ui.selectable_label(self.fw_sel == Some(i), RichText::new(label).strong().color(tint)).on_hover_text(f.path.display().to_string());
                             if self.fw_scroll && self.fw_sel == Some(i) {
                                 row.scroll_to_me(Some(egui::Align::Center));
                             }
@@ -1832,15 +2174,16 @@ impl App {
                                 clicked = Some(i);
                             }
                             let other = self.fw_fits_other_kind(f);
-                            ui.label(&f.board);
-                            ui.label(&f.mcu);
-                            ui.label(if f.size > 0 { format!("{:.1} KB", f.size as f32 / 1024.0) } else { "–".into() });
+                            ui.label(RichText::new(&f.board).color(C_TEXT()));
+                            ui.label(RichText::new(&f.mcu).color(C_TIME()));
+                            ui.label(RichText::new(if f.size > 0 { format!("{:.1} KB", f.size as f32 / 1024.0) } else { "–".into() }).color(C_TIME()));
                             if let Some(e) = &f.err {
-                                ui.label(RichText::new(e).color(C_ERR()).small());
+                                ui.label(RichText::new(e).color(C_ERR()));
                             } else if m {
-                                ui.label(RichText::new("✔ matches your adapter").color(C_RX()).small());
+                                fw_chip(ui, "✔ matches your adapter", th((20, 105, 45), (140, 225, 160)), th((223, 244, 228), (30, 62, 40)));
                             } else if other {
-                                ui.label(RichText::new("✔ fits your adapter (other firmware type)").color(C_INFO()).small());
+                                fw_chip(ui, "✔ fits (other type)", th((40, 70, 140), (150, 185, 245)), th((228, 236, 252), (35, 48, 75)))
+                                    .on_hover_text("Made for your adapter, but the other firmware type");
                             } else {
                                 ui.label("");
                             }
@@ -1853,35 +2196,54 @@ impl App {
                         }
                     });
                     if self.fw_files.is_empty() {
-                        ui.label(RichText::new("No firmware files yet. Click 'Get latest from GitHub' or 'Add file…'.").color(C_TIME()));
+                        ui.add_space(20.0);
+                        ui.label(RichText::new("No firmware files yet. Click Get latest from GitHub, or Add file….").color(C_TIME()).size(15.0));
                     }
                 });
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let sel_dfu = matches!(self.selected(), Some(AdapterRef::Bootloader { .. }));
-                let file_ok = self.fw_sel.and_then(|i| self.fw_files.get(i)).is_some_and(|f| f.file.is_some());
-                let b = egui::Button::new(RichText::new("⚡  Flash firmware").strong().size(15.0)).fill(th((190, 225, 195), (40, 95, 55))).min_size(egui::vec2(170.0, 32.0));
-                let resp = ui.add_enabled(!busy && file_ok && sel_dfu, b);
-                if !sel_dfu {
-                    resp.clone().on_disabled_hover_text("Switch the adapter into DFU mode first");
-                }
-                if resp.clicked() {
-                    let f = &self.fw_files[self.fw_sel.unwrap()];
-                    let file = f.file.clone().unwrap();
-                    let msg = format!("Flashing {}", f.name);
-                    let leave = self.fw_leave;
-                    self.fw_start(ctx, FwTask::Flash(file, leave), &msg);
-                }
-                ui.checkbox(&mut self.fw_leave, "Leave DFU mode afterwards");
-                if let Some(f) = self.fw_sel.and_then(|i| self.fw_files.get(i)) {
-                    let wrong = self.fw_board.as_ref().is_some_and(|d| !d.board.is_empty() && !fwmatch::fits_board(d, &f.board, &f.mcu));
-                    if wrong {
-                        ui.label(RichText::new(format!("⚠ {} is not made for your adapter's board or processor", f.name)).color(C_WARN()).strong());
-                    } else {
-                        ui.label(RichText::new(format!("Selected: {}", f.name)).color(C_TIME()));
+
+                // the action
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let sel_dfu = matches!(self.selected(), Some(AdapterRef::Bootloader { .. }));
+                    let file_ok = self.fw_sel.and_then(|i| self.fw_files.get(i)).is_some_and(|f| f.file.is_some());
+                    let b = egui::Button::new(RichText::new("⚡  Flash firmware").strong().size(16.0).color(if !busy && file_ok && sel_dfu { Color32::WHITE } else { C_TIME() }))
+                        .fill(th((40, 140, 70), (45, 125, 70)))
+                        .corner_radius(8.0)
+                        .min_size(egui::vec2(190.0, 38.0));
+                    let resp = ui.add_enabled(!busy && file_ok && sel_dfu, b);
+                    if !sel_dfu {
+                        resp.clone().on_disabled_hover_text("Switch the adapter into DFU mode first");
+                    } else if !file_ok {
+                        resp.clone().on_disabled_hover_text("Choose a firmware file");
                     }
-                }
+                    if resp.clicked() {
+                        let f = &self.fw_files[self.fw_sel.unwrap()];
+                        if let Some(o) = self.fw_outdated(Some(f)) {
+                            self.fw_prompt = Some(o);
+                        } else {
+                            let file = f.file.clone().unwrap();
+                            let msg = format!("Flashing {}", f.name);
+                            let leave = self.fw_leave;
+                            self.fw_start(ctx, FwTask::Flash(file, leave), &msg);
+                        }
+                    }
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        if let Some(f) = self.fw_sel.and_then(|i| self.fw_files.get(i)) {
+                            let wrong = self.fw_board.as_ref().is_some_and(|d| !d.board.is_empty() && !fwmatch::fits_board(d, &f.board, &f.mcu));
+                            if wrong {
+                                ui.label(RichText::new(format!("⚠ {} is not made for your adapter's board or processor", f.name)).color(C_WARN()).strong());
+                            } else {
+                                ui.label(RichText::new(&f.name).strong().color(C_TEXT()));
+                            }
+                        } else {
+                            ui.label(RichText::new("No firmware file selected").color(C_TIME()));
+                        }
+                        ui.checkbox(&mut self.fw_leave, "Start the new firmware afterwards (leave DFU mode)");
+                    });
+                });
             });
         });
     }

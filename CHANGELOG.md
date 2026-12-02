@@ -5,6 +5,15 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Flashing warns about old firmware.** When the downloaded firmware files are older than the latest
+  release on GitHub, *Flash firmware* offers to download the new release and flash that instead.
+- **Firmware Update page without scrolling.** The steps are shown in a strip across the top instead of a
+  *How it works* box, and the adapter photos are sized to fit. The BigTreeTech U2C photo shows its
+  white connector again, and WeAct Studio v2 has a new photo.
+- **Clearer updates.** The header shows the CAN Bench logo; the version button reads
+  *ⓘ vX.Y.Z · Updates*, and its window is laid out more clearly with readable release notes. When a new
+  version is out, the window opens by itself when CAN Bench starts.
+
 - **Adapter photos on the Firmware Update page.** Each firmware file shows a photo of the adapters it
   is for (hover for all of them), and the left side shows your adapter, or the adapters the selected
   file is for, so you can compare with the one in your hand. Boards without a photo yet show a
