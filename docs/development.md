@@ -19,21 +19,13 @@ app/src/
   app.rs         the window: CAN Terminal + Firmware pages, periodic list UI
   app/devtab.rs  Device page state: profile, decoded signals, nodes, outputs, commands, sequences
   app/dash.rs    Device page UI: cards in columns, widgets, edit-layout drag and drop, popups, plots
-  can.rs         CanFrame, hex parsing, host filters
   periodic.rs    TxSpec (what the user typed), the saved periodic list, the Scheduler
   profile.rs     device profiles: TOML schema, expressions, decoder, encoder, command builder,
                  card/widget/layout/sequence definitions and their validation
   script.rs      sequences: the Rhai engine, script functions, measurement windows, reply waiting
   device.rs      adapter discovery and the worker threads (Candlelight, Slcan, demo, firmware tasks)
-  candle.rs      Candlelight / gs_usb + extended CANable 2.5 protocol over USB (nusb)
-  slcan.rs       Slcan ASCII protocol over the serial port
-  timing.rs      bit-timing search (baud + sample point)
-  dfu.rs         DfuSe flashing through the STM32 ROM bootloader
-  dfufile.rs     .dfu file parser
-  boards.rs      what each CANable 2.5 board can do (termination, CAN FD, max bitrate, BOOT0, channels),
-                 mirrors Firmware/settings.h of the firmware repository
   photos.rs      adapter photos for the Firmware page (app/assets/adapters, backgrounds removed)
-  fwmatch.rs     which firmware file fits an adapter; adapters remembered across DFU mode by serial number
+  fwmatch.rs     adapters remembered across DFU mode by serial number (matching is in the crate)
   update.rs      in-app updates from the latest GitHub release (per installation type)
   sim.rs         the --demo bus: two simulated BLDC-Driver nodes
 profiles/        device profiles and the profile format reference
@@ -43,6 +35,26 @@ packaging/       udev rules, .desktop file and icon (Linux), PKGBUILD (Arch), In
 docs/            user guide, these notes, screenshots
 app/MECHANICS.md protocol constants the adapter code relies on, with sources
 ```
+
+### Protocol crate
+
+The code that talks to the adapters is the crate `canable25` in the firmware repository
+([`Rust/`](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight/tree/main/Rust)), so a
+firmware protocol change and the host code for it are made and tested together there:
+
+```
+canable25::
+  candle    Candlelight / gs_usb + extended CANable 2.5 protocol over USB (nusb)
+  slcan     Slcan ASCII protocol over the serial port
+  dfu       DfuSe flashing through the STM32 ROM bootloader; dfufile: .dfu file parser
+  boards    what each board can do (CAN FD, max bitrate, BOOT0, channels), mirrors Firmware/settings.h
+  fwmatch   which firmware file fits an adapter, board name aliases, serial-number key
+  can       CanFrame, hex parsing, host filters; timing: bit-timing search (baud + sample point)
+```
+
+`app/Cargo.toml` takes it from git and `Cargo.lock` pins the commit; after a change there, run
+`cargo update -p canable25`. To build against a local checkout of the firmware repository, add a
+`[patch]` in `app/.cargo/config.toml` (not committed) as its `Rust/README.md` shows.
 
 ## Threads
 

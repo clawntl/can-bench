@@ -1,20 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod boards;
-mod can;
-mod candle;
+// protocol code: the crate in the firmware repository (Rust/), so both change together
+use canable25::{boards, can, candle, dfu, dfufile, slcan, timing};
 mod device;
-mod dfu;
-mod dfufile;
 mod fwmatch;
 mod periodic;
 mod photos;
 mod profile;
 mod script;
 mod sim;
-mod slcan;
-mod timing;
 mod update;
 
 use eframe::egui;

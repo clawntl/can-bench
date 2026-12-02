@@ -570,6 +570,7 @@ dependencies = [
 name = "can-bench"
 version = "0.2.0"
 dependencies = [
+ "canable25",
  "chrono",
  "eframe",
  "egui_plot",
@@ -589,6 +590,15 @@ dependencies = [
  "winit",
  "winresource",
  "zip",
+]
+
+[[package]]
+name = "canable25"
+version = "0.1.0"
+source = "git+https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight?branch=claude%2Fprotocol-crate#eeb36bd3bffb46bc3105ba4f45f8243529f8c190"
+dependencies = [
+ "nusb",
+ "serialport",
 ]
 
 [[package]]

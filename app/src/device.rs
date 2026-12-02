@@ -113,6 +113,11 @@ fn open_usb(id: nusb::DeviceId) -> Result<nusb::Device, String> {
 }
 
 /// What to do when Linux refuses access to a USB device (empty elsewhere and for other errors).
+/// Opens the STM32 bootloader, with the Linux udev hint when access is denied.
+fn open_dfu(dev: &nusb::Device) -> Result<dfu::Dfu, String> {
+    dfu::Dfu::open(dev).map_err(|e| format!("{e}{}", linux_permission_hint(&e)))
+}
+
 pub fn linux_permission_hint(err: &str) -> &'static str {
     let denied = err.contains("ermission denied") || err.contains("errno 13") || err.contains("EACCES");
     if cfg!(target_os = "linux") && denied {
@@ -672,7 +677,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
             }
             AdapterRef::Bootloader { .. } => {
                 let dev = find_bootloader()?;
-                let d = dfu::Dfu::open(&dev)?;
+                let d = open_dfu(&dev)?;
                 log(
                     format!(
                         "Bootloader: {} at 0x{:08X}, {} pages of {} bytes ({} KB), transfer size {} bytes",
@@ -766,7 +771,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
         }
         FwTask::Flash(file, leave) => {
             let dev = find_bootloader()?;
-            let d = dfu::Dfu::open(&dev)?;
+            let d = open_dfu(&dev)?;
             let t = file.targets.iter().find(|t| t.alt_setting == 0).ok_or("The DFU file has no data for the internal flash (target 0).")?;
             let total: usize = t.elements.iter().map(|e| e.data.len()).sum();
             log(format!("Firmware: {} bytes in {} block(s). Flash: {} KB", total, t.elements.len(), d.layout.size() / 1024), 0);
@@ -805,7 +810,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
         }
         FwTask::Backup(path) => {
             let dev = find_bootloader()?;
-            let d = dfu::Dfu::open(&dev)?;
+            let d = open_dfu(&dev)?;
             let size = d.layout.size() as usize;
             let mut data = d.read(d.layout.start, size, &mut |n| prog(n as f32 / size as f32, format!("Reading {} KB", n / 1024)))?;
             while data.len() > 8 && data[data.len() - 1] == 0xFF {
@@ -825,7 +830,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
         }
         FwTask::Leave => {
             let dev = find_bootloader()?;
-            let d = dfu::Dfu::open(&dev)?;
+            let d = open_dfu(&dev)?;
             d.leave()?;
             log("Successfully left DFU mode.".into(), 0);
             Ok(())
