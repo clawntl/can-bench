@@ -33,6 +33,7 @@ MinVersion=10.0
 OutputDir={#OutputDir}
 OutputBaseFilename=can-bench-{#AppVersion}-windows-x64-setup
 UninstallDisplayIcon={app}\can-bench.exe
+SetupIconFile=can-bench.ico
 UninstallDisplayName=CAN Bench
 ; force: a silent update must not stop to ask about files in use
 CloseApplications=force

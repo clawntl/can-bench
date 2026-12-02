@@ -56,6 +56,12 @@ See `docs/development.md` for the full map and the thread model. Key points:
   `TARGET_BOARD` ("WeActStudioV2"). `fwmatch::board_key` compares them without spaces/case and has
   aliases for names that differ more ("MKS Makerbase V2.5" → `MakerbaseV25`); add one when the
   firmware gets a board whose two names differ. Unit tests list every board.
+- **Board capabilities**: `boards.rs` mirrors the firmware's `Firmware/settings.h` (CAN FD, transceiver
+  limit, BOOT0 fix, channels, termination). The window hides or limits controls from it. Update it when
+  the firmware adds or changes a board.
+- **Icons**: `packaging/linux/can-bench.svg` is the source; `packaging/windows/can-bench.ico` (embedded
+  by `app/build.rs`), `packaging/macos/can-bench.icns` and `app/assets/icon-256.png` (window icon) are
+  rendered from it.
 - The Arch `PKGBUILD` builds the checkout it lives in and reads the version from `app/Cargo.toml`.
 
 ## Releases

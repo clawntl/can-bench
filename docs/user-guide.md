@@ -80,6 +80,12 @@ Settings are locked while the adapter is open; close it to change them.
 **Trace colours:** blue = sent, green = received, olive = sent and acknowledged by another node
 (echo), purple = adapter information, orange/red = warnings and bus errors.
 
+**The controls follow the adapter.** For an adapter with the CANable 2.5 firmware, the line under the
+adapter list names the board and its limits (e.g. *WeAct Studio v2 · CAN FD up to 5M baud*). Options the
+board does not have are hidden or greyed out: the 120 Ω termination switch (no current board can switch
+it by software), CAN FD on classic-only boards, data bitrates above the transceiver's limit. Adapters with
+other firmware show every option.
+
 - **Decoded frames.** With a [device profile](#device-page) loaded, frames are followed by
   `⇒ message n: signal=value …`. Turn this off with *Decode in trace* on the Device page.
 - **Live ID table** shows one row per ID with the latest data, count and measured period.

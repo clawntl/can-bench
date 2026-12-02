@@ -128,8 +128,9 @@ jobs:
               tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME" ;;
             macOS)
               APP="$OUT/$NAME/CAN Bench.app"
-              mkdir -p "$APP/Contents/MacOS"
+              mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
               cp "$BIN" "$APP/Contents/MacOS/can-bench"
+              cp ../packaging/macos/can-bench.icns "$APP/Contents/Resources/"
               sed "s/@VERSION@/${VERSION}/" ../packaging/macos/Info.plist > "$APP/Contents/Info.plist"
               # ad-hoc signature: required to run on Apple Silicon (not a Developer ID / notarisation)
               codesign --force --deep --sign - "$APP"

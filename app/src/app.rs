@@ -668,6 +668,21 @@ impl App {
                 return;
             }
         };
+        let caps = self.board_caps();
+        if let Some((board, c)) = &caps {
+            if self.fd && !c.can_fd {
+                self.note(Kind::Err, &format!("{board} supports classic CAN only: switch off CAN FD."));
+                return;
+            }
+            let fastest = if self.fd { self.baud(true).max(self.baud(false)) } else { self.baud(false) };
+            if fastest > c.max_bitrate {
+                let max = crate::timing::fmt_baud(c.max_bitrate as f64);
+                self.note(Kind::Err, &format!("{board}: its CAN transceiver allows at most {max} baud."));
+                return;
+            }
+        }
+        // a hidden termination switch must not be sent
+        let termination = self.termination && caps.as_ref().is_none_or(|(_, c)| c.termination);
         let cfg = OpenConfig {
             adapter: adapter.clone(),
             nominal: (self.baud(false), self.nom_sp),
@@ -675,7 +690,7 @@ impl App {
             mode: self.mode,
             auto_retransmit: self.auto_retx,
             echo: self.echo,
-            termination: self.termination,
+            termination,
             busload: self.busload_on,
             filters,
         };
@@ -1033,6 +1048,17 @@ impl App {
         }
     }
 
+    /// The selected adapter's board and what it can do: from the USB product string of a CANable 2.5
+    /// firmware, else from what the Firmware page detected for this adapter. None = unknown (show all).
+    fn board_caps(&self) -> Option<(String, crate::boards::BoardCaps)> {
+        let a = self.selected()?;
+        let board = a.board().or_else(|| {
+            let key = fwmatch::adapter_key(a.serial())?;
+            self.fw_known.get(&key).map(|d| d.board.clone())
+        })?;
+        crate::boards::caps_of(&board).map(|c| (board, c))
+    }
+
     /// Same firmware type as the adapter runs now, for its board and processor.
     fn fw_matches(&self, f: &FwFile) -> bool {
         self.fw_board.as_ref().is_some_and(|d| fwmatch::matches(d, &f.kind, &f.board, &f.mcu))
@@ -1255,6 +1281,15 @@ impl App {
                             }
                         });
                     });
+                    if let Some((board, c)) = self.board_caps() {
+                        let speed = if c.can_fd {
+                            format!("CAN FD up to {} baud", crate::timing::fmt_baud(c.max_bitrate as f64))
+                        } else {
+                            format!("classic CAN up to {} baud", crate::timing::fmt_baud(c.max_bitrate as f64))
+                        };
+                        let ch = if c.channels > 1 { format!(" · {} channels", c.channels) } else { String::new() };
+                        ui.label(RichText::new(format!("{board} · {speed}{ch}")).small().color(C_TIME()));
+                    }
                     ui.horizontal(|ui| {
                         if !locked {
                             if ui.add(egui::Button::new(RichText::new("▶  Open").strong()).fill(th((200, 235, 205), (40, 90, 50)))).clicked() {
@@ -1304,16 +1339,25 @@ impl App {
                                 ui.add(egui::DragValue::new(&mut self.nom_sp).range(50.0..=90.0).speed(0.5).suffix(" %")).on_hover_text("Samplepoint");
                             });
                             ui.end_row();
-                            ui.checkbox(&mut self.fd, "CAN FD");
+                            let caps = self.board_caps();
+                            let fd_ok = caps.as_ref().is_none_or(|(_, c)| c.can_fd);
+                            let max_data = caps.as_ref().map_or(10_000_000, |(_, c)| c.max_bitrate);
+                            if !fd_ok {
+                                self.fd = false;
+                            }
+                            let r = ui.add_enabled(fd_ok, egui::Checkbox::new(&mut self.fd, "CAN FD"));
+                            if let Some((board, _)) = caps.as_ref().filter(|_| !fd_ok) {
+                                r.on_disabled_hover_text(format!("{board} supports classic CAN only"));
+                            }
                             ui.add_enabled_ui(self.fd, |ui| {
                                 ui.horizontal(|ui| {
                                     egui::ComboBox::from_id_salt("data").width(100.0).selected_text(baud_text(self.data_baud)).show_ui(ui, |ui| {
-                                        for b in DATA {
+                                        for b in DATA.into_iter().filter(|&b| b <= max_data) {
                                             ui.selectable_value(&mut self.data_baud, b, baud_text(b));
                                         }
                                     });
                                     if self.data_baud == 0 {
-                                        ui.add(egui::DragValue::new(&mut self.data_custom).range(100_000..=10_000_000).suffix(" baud"));
+                                        ui.add(egui::DragValue::new(&mut self.data_custom).range(100_000..=max_data).suffix(" baud"));
                                     }
                                     ui.add(egui::DragValue::new(&mut self.data_sp).range(50.0..=80.0).speed(0.5).suffix(" %")).on_hover_text("Data samplepoint");
                                 });
@@ -1328,7 +1372,12 @@ impl App {
                             ui.checkbox(&mut self.auto_retx, "Auto retransmit").on_hover_text("Off = one-shot: a packet that is not acknowledged is sent only once");
                             ui.checkbox(&mut self.echo, "Show Tx echo (ACK)").on_hover_text("Show sent packets again in olive when another node acknowledged them");
                             ui.end_row();
-                            ui.checkbox(&mut self.termination, "120 Ω termination").on_hover_text("Only boards with a software switch");
+                            if self.board_caps().is_none_or(|(_, c)| c.termination) {
+                                ui.checkbox(&mut self.termination, "120 Ω termination").on_hover_text("Only boards with a software switch");
+                            } else {
+                                // keeps the grid's columns; this board has no software switch
+                                ui.label("");
+                            }
                             ui.checkbox(&mut self.busload_on, "Busload report");
                             ui.end_row();
                         });
@@ -1586,15 +1635,17 @@ impl App {
                         self.fw_start(ctx, FwTask::Leave, "Leave DFU mode");
                     }
                     ui.end_row();
-                    if ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new("⏚  Disable pin BOOT0"))).inner.on_hover_text("For boards that fall into DFU mode by themselves (e.g. MKS Makerbase, Oleksii). 'Enter DFU mode' re-enables it.").clicked() {
-                        let a = sel.clone().unwrap();
-                        self.fw_start(ctx, FwTask::DisableBoot0(a), "Disable pin BOOT0");
-                    }
                     if ui.add_enabled_ui(in_dfu, |ui| ui.add_sized(w, egui::Button::new("💾  Back up firmware"))).inner.on_hover_text("Read the current firmware into a .dfu file").clicked() {
                         let name = format!("Backup {}.dfu", chrono::Local::now().format("%Y-%m-%d %H-%M"));
                         if let Some(p) = rfd::FileDialog::new().set_directory(&self.own_fw_dir).set_file_name(&name).add_filter("DFU", &["dfu"]).save_file() {
                             self.fw_start(ctx, FwTask::Backup(p), "Backing up the current firmware");
                         }
+                    }
+                    // only boards that fall into DFU mode by themselves need (and allow) it
+                    let boot0 = self.board_caps().is_none_or(|(_, c)| c.boot0_fix);
+                    if boot0 && ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new("⏚  Disable pin BOOT0"))).inner.on_hover_text("For boards that fall into DFU mode by themselves (e.g. MKS Makerbase, Oleksii). 'Enter DFU mode' re-enables it.").clicked() {
+                        let a = sel.clone().unwrap();
+                        self.fw_start(ctx, FwTask::DisableBoot0(a), "Disable pin BOOT0");
                     }
                     ui.end_row();
                 });

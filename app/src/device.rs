@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdapterRef {
     /// Candlelight channel: USB device id + interface number + channel index
-    Candle { id: nusb::DeviceId, interface: u8, channel: u8, label: String, serial: String },
+    Candle { id: nusb::DeviceId, interface: u8, channel: u8, label: String, serial: String, product: String },
     /// Slcan COM port
-    Slcan { port: String, label: String, serial: String },
+    Slcan { port: String, label: String, serial: String, product: String },
     /// STM32 bootloader in DFU mode
     Bootloader { id: nusb::DeviceId, label: String, serial: String },
     /// `--demo`: virtual adapter with simulated BLDC-Driver nodes (no hardware)
@@ -30,6 +30,14 @@ impl AdapterRef {
         match self {
             AdapterRef::Candle { serial, .. } | AdapterRef::Slcan { serial, .. } | AdapterRef::Bootloader { serial, .. } => serial,
             AdapterRef::Demo { .. } => "",
+        }
+    }
+    /// The board, from a CANable 2.5 firmware's USB product string ("Candlelight 2.5 - WeAct Studio v2").
+    /// None for other firmwares, the bootloader and the demo bus.
+    pub fn board(&self) -> Option<String> {
+        match self {
+            AdapterRef::Candle { product, .. } | AdapterRef::Slcan { product, .. } => crate::boards::from_product(product).map(|(_, b)| b),
+            _ => None,
         }
     }
     pub fn label(&self) -> &str {
@@ -66,7 +74,7 @@ pub fn scan() -> Vec<AdapterRef> {
                     } else {
                         format!("{product} – {serial}")
                     };
-                    out.push(AdapterRef::Candle { id: d.id(), interface: intf, channel: ch, label, serial: serial.clone() });
+                    out.push(AdapterRef::Candle { id: d.id(), interface: intf, channel: ch, label, serial: serial.clone(), product: product.clone() });
                 }
             } else if vp == (dfu::VID, dfu::PID) {
                 let serial = d.serial_number().unwrap_or("").to_string();
@@ -88,7 +96,7 @@ pub fn scan() -> Vec<AdapterRef> {
                 } else {
                     format!("{} – {} (not a known CANable)", p.port_name, prod)
                 };
-                out.push(AdapterRef::Slcan { port: p.port_name.clone(), label, serial: u.serial_number.clone().unwrap_or_default() });
+                out.push(AdapterRef::Slcan { port: p.port_name.clone(), label, serial: u.serial_number.clone().unwrap_or_default(), product: prod });
             }
         }
     }

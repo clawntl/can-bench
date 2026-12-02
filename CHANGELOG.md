@@ -5,6 +5,15 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Controls follow the adapter.** For adapters with the CANable 2.5 firmware, CAN Bench knows the
+  board from its USB name and shows it under the adapter list (e.g. "WeAct Studio v2 · CAN FD up to
+  5M baud"). It hides the termination switch on boards without a software switch (all current ones),
+  disables CAN FD on classic-only boards (BigTreeTech U2C), offers only data bitrates the transceiver
+  can do, and shows *Disable pin BOOT0* only on boards that need it. Settings the adapter cannot do are
+  refused with a clear message before opening.
+- **Windows: CAN Bench has its icon** in Explorer, the taskbar, the title bar and the installer; macOS
+  app bundle too.
+
 - Adapters with the CANable 2.5 firmware are now called just that ("CANable 2.5") in the adapter
   details, and messages about the extended protocol no longer name a person or company.
 

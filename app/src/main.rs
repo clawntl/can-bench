@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod boards;
 mod can;
 mod candle;
 mod device;
@@ -27,6 +28,15 @@ fn hold_running_mutex() {
     let _ = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
 }
 
+/// The icon in the title bar and taskbar (the .exe / .desktop / .app carry their own copy).
+fn window_icon() -> egui::IconData {
+    let img = image::load_from_memory(include_bytes!("../assets/icon-256.png")).map(|i| i.into_rgba8());
+    match img {
+        Ok(img) => egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() },
+        Err(_) => egui::IconData::default(),
+    }
+}
+
 fn main() -> eframe::Result<()> {
     #[cfg(windows)]
     hold_running_mutex();
@@ -41,7 +51,8 @@ fn main() -> eframe::Result<()> {
         .with_title("CAN Bench – CANable terminal & firmware updater")
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([900.0, 560.0])
-        .with_app_id("can-bench"); // Wayland: matches can-bench.desktop
+        .with_app_id("can-bench") // Wayland: matches can-bench.desktop
+        .with_icon(window_icon());
     if shot.is_some() {
         viewport = viewport.with_active(false);
         #[cfg(windows)]
