@@ -7,7 +7,8 @@ turns that heading into the new version, and the section becomes the release not
 
 - **Fixed: flashing failed with "Bootloader error: ?"** on STM32G4 adapters such as the WeAct Studio
   v2 (Windows and Linux). CAN Bench sent the firmware in blocks larger than the STM32 bootloader takes;
-  it now uses the block size the bootloader reports.
+  it now uses the block size the bootloader reports. Verifying after flashing and *Back up firmware* failed
+  after the first block ("endpoint stalled"); they now read the flash the way the bootloader expects.
 
 - **Fixed: firmware downloaded from GitHub was not matched to the adapter.** GitHub stores the files
   with dots instead of spaces ("Candlelight2.5.-.WeActStudioV2.-.STM32G431.dfu"), so the board and
