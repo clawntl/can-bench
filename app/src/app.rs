@@ -658,7 +658,8 @@ impl App {
                 if self.fw_files.iter().any(|f| f.name == name) {
                     continue;
                 }
-                let stem = p.file_stem().unwrap().to_string_lossy().to_string();
+                // "Candlelight2.5 - WeActStudioV2 - STM32G431"; saved directly from GitHub: "Candlelight2.5.-.WeActStudioV2.-.STM32G431"
+                let stem = p.file_stem().unwrap().to_string_lossy().replace(".-.", " - ");
                 let parts: Vec<&str> = stem.split(" - ").map(str::trim).collect();
                 let (mut kind, mut board, mut mcu) = (String::new(), String::new(), String::new());
                 for part in &parts {

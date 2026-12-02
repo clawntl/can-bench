@@ -5,6 +5,11 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Fixed: firmware downloaded from GitHub was not matched to the adapter.** GitHub stores the files
+  with dots instead of spaces ("Candlelight2.5.-.WeActStudioV2.-.STM32G431.dfu"), so the board and
+  processor were not recognised: no automatic selection, no photo. Files are now saved under their
+  proper names, and files already downloaded are recognised too.
+
 - The Adapter, Bus speed and Options boxes on the CAN Terminal page are the same height.
 
 - Empty progress bars (firmware *Idle*, busload 0 %) no longer show a small filled stub.

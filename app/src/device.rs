@@ -856,7 +856,9 @@ fn dfu_links(items: &serde_json::Value, url_key: &str) -> Vec<(String, String)> 
         .map(|a| a.as_slice())
         .unwrap_or_default()
         .iter()
-        .filter_map(|v| Some((v["name"].as_str()?.to_string(), v[url_key].as_str()?.to_string())))
+        // GitHub replaces the spaces of uploaded file names with dots ("Candlelight2.5.-.WeActStudioV2.-.STM32G431.dfu"):
+        // save them with the names the firmware build gives them, which name board and processor
+        .filter_map(|v| Some((v["name"].as_str()?.replace(".-.", " - "), v[url_key].as_str()?.to_string())))
         .filter(|(n, _)| n.to_ascii_lowercase().ends_with(".dfu"))
         .collect()
 }
@@ -939,7 +941,10 @@ mod net_tests {
     fn download_firmware_from_fork() {
         let dir = std::env::temp_dir().join("can-bench-fw-test");
         super::download_latest(&dir, &|s, _| println!("{s}"), &|_, _| {}).unwrap();
-        assert!(std::fs::read_dir(&dir).unwrap().count() >= 18);
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(names.len() >= 18);
+        // saved under the build's names (GitHub's dotted asset names would hide board and processor)
+        assert!(names.iter().any(|n| n == "Candlelight2.5 - WeActStudioV2 - STM32G431.dfu"), "{names:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
