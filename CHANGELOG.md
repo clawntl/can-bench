@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.0 (2026-12-02)
+
 - **Fixed: flashing failed with "Bootloader error: ?"** on STM32G4 adapters such as the WeAct Studio
   v2 (Windows and Linux). CAN Bench sent the firmware in blocks larger than the STM32 bootloader takes;
   it now uses the block size the bootloader reports. Verifying after flashing and *Back up firmware* failed
