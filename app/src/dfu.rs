@@ -85,6 +85,20 @@ pub fn status_text(s: u8) -> &'static str {
     }
 }
 
+/// wTransferSize from the DFU functional descriptor (type 0x21): the largest block the bootloader
+/// takes per DNLOAD/UPLOAD. STM32 bootloaders put it after the LAST alternate setting of the DFU
+/// interface, so search the whole configuration. A block larger than this makes the bootloader fail
+/// the write with a meaningless status, so if it cannot be read use 1024, what ST's bootloaders report.
+fn transfer_size(dev: &nusb::Device) -> u16 {
+    let found = dev.active_configuration().ok().and_then(|c| {
+        c.descriptors().find(|d| d.descriptor_type() == 0x21 && d.len() >= 7).map(|d| u16::from_le_bytes([d[5], d[6]]))
+    });
+    match found {
+        Some(ts) if ts >= 64 => ts,
+        _ => 1024,
+    }
+}
+
 impl Dfu {
     pub fn open(dev: &nusb::Device) -> Result<Self, String> {
         let intf = dev.detach_and_claim_interface(0).wait().map_err(|e| {
@@ -99,17 +113,8 @@ impl Dfu {
         })?;
         let _ = intf.set_alt_setting(0).wait();
         let mut layout = Layout { name: "Internal Flash".into(), start: FLASH_START, page_size: 2048, pages: 64 };
-        let mut transfer = 2048u16;
+        let transfer = transfer_size(dev);
         if let Some(d) = intf.descriptor() {
-            for raw in d.descriptors() {
-                // DFU functional descriptor: type 0x21, wTransferSize at offset 5
-                if raw.descriptor_type() == 0x21 && raw.len() >= 7 {
-                    let ts = u16::from_le_bytes([raw[5], raw[6]]);
-                    if ts >= 64 {
-                        transfer = ts;
-                    }
-                }
-            }
             if let Some(si) = d.string_index() {
                 if let Ok(s) = dev.get_string_descriptor(si, 0x0409, T).wait() {
                     if let Some(l) = parse_layout(&s) {
