@@ -1,4 +1,4 @@
-//! Candlelight (gs_usb + ElmüSoft CANable 2.5 protocol) over WinUSB / libusb via nusb.
+//! Candlelight (gs_usb + extended CANable 2.5 protocol) over WinUSB / libusb via nusb.
 
 use crate::can::{CanFrame, HostFilter};
 use crate::timing::{Limits, Timing};
@@ -33,7 +33,7 @@ pub const F_ONE_SHOT: u32 = 0x8;
 pub const F_CAN_FD: u32 = 0x100;
 pub const F_BITTIMING_FD: u32 = 0x400;
 pub const F_TERMINATION: u32 = 0x800;
-pub const F_ELMUE: u32 = 0x4000;
+pub const F_EXTENDED: u32 = 0x4000;
 pub const F_BLOBS: u32 = 0x8000;
 pub const F_IDENTIFY: u32 = 0x20;
 pub const F_ERROR_REPORTS: u32 = 0x1000;
@@ -99,8 +99,8 @@ pub struct CandleInfo {
 }
 
 impl CandleInfo {
-    pub fn elmue(&self) -> bool {
-        self.feature & F_ELMUE != 0
+    pub fn extended(&self) -> bool {
+        self.feature & F_EXTENDED != 0
     }
     pub fn fd(&self) -> bool {
         self.feature & F_CAN_FD != 0 && self.feature & F_BITTIMING_FD != 0
@@ -208,7 +208,7 @@ pub fn set_mode(intf: &Interface, ch: u8, mode: u32, flags: u32) -> Result<(), S
 
 pub fn read_info(intf: &Interface, ch: u8) -> Result<CandleInfo, String> {
     // Reset first: closes the channel and resets all firmware variables.
-    set_mode(intf, ch, 0, F_ELMUE)?;
+    set_mode(intf, ch, 0, F_EXTENDED)?;
     let caps = ctrl_in(intf, REQ_GET_CAPS, ch as u16, 40)?;
     if caps.len() < 40 {
         return Err("The adapter returned short capabilities".into());
@@ -234,7 +234,7 @@ pub fn read_info(intf: &Interface, ch: u8) -> Result<CandleInfo, String> {
         info.sw_version = le32(&ver, 4);
         info.hw_version = le32(&ver, 8);
     }
-    if info.elmue() {
+    if info.extended() {
         if let Ok(b) = ctrl_in(intf, REQ_GET_BOARD, ch as u16, 56) {
             if b.len() >= 52 {
                 info.mcu_id = u16::from_le_bytes([b[0], b[1]]);
@@ -260,9 +260,9 @@ pub fn info_lines(info: &CandleInfo, ch: u8) -> Vec<String> {
         "Firmware: {}, Hardware: {}, Type: {}",
         bcd(info.sw_version),
         bcd(info.hw_version),
-        if info.elmue() { "CANable 2.5 (ElmüSoft)" } else { "Legacy Candlelight" }
+        if info.extended() { "CANable 2.5" } else { "Legacy Candlelight" }
     ));
-    if info.elmue() {
+    if info.extended() {
         v.push(format!(
             "Board: {}, Processor: {}, Clock: {} MHz, Device ID: 0x{:X}, Quartz: {}",
             info.board,
@@ -312,10 +312,10 @@ pub fn identify(intf: &Interface, ch: u8, on: bool) -> Result<(), String> {
 }
 
 pub fn disable_boot0(intf: &Interface, ch: u8) -> Result<(), String> {
-    set_mode(intf, ch, 0, F_ELMUE)?;
+    set_mode(intf, ch, 0, F_EXTENDED)?;
     let caps = ctrl_in(intf, REQ_GET_CAPS, ch as u16, 40)?;
-    if caps.len() < 4 || le32(&caps, 0) & F_ELMUE == 0 {
-        return Err("This feature needs the CANable 2.5 firmware from ElmüSoft.".into());
+    if caps.len() < 4 || le32(&caps, 0) & F_EXTENDED == 0 {
+        return Err("This feature needs the CANable 2.5 firmware. Update the adapter on the Firmware page.".into());
     }
     let mut d = Vec::new();
     d.extend_from_slice(&5u16.to_le_bytes()); // PINOP_Disable

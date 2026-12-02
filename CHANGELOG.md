@@ -5,6 +5,9 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- Adapters with the CANable 2.5 firmware are now called just that ("CANable 2.5") in the adapter
+  details, and messages about the extended protocol no longer name a person or company.
+
 - **Firmware Update page selects the right firmware for you.** It reads the adapter's firmware
   type, board and processor when you open the page, pre-selects the matching file, and still knows
   the adapter after *Enter DFU mode* (it is recognised by its serial number). Files for the other

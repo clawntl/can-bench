@@ -164,7 +164,7 @@ the Auto test.
 2. **Firmware file:** click **Get latest from GitHub**, or **➕ Add file…** for a `.dfu`/`.bin`.
    *Get latest* downloads the `.dfu` files of the latest release of
    [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight/releases),
-   the firmware fork CAN Bench is tested with (based on ElmüSoft's CANable 2.5 firmware).
+   the CANable 2.5 firmware CAN Bench is developed and tested with.
    **The right file is selected for you:** when the adapter runs a CANable 2.5 firmware, CAN Bench
    reads its firmware type, board and processor as soon as you open this page (while the adapter is
    not open on the CAN Terminal page), selects the matching file and says so above the list. The

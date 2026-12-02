@@ -246,7 +246,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
     }
     let desc = timing_desc(info.fclk, &n, d.as_ref());
     send(Ev::Info(desc.clone()));
-    if info.elmue() {
+    if info.extended() {
         for f in &cfg.filters {
             candle::add_filter(&intf, channel, f)?;
             send(Ev::Info(format!("Host filter: ID {:X}, mask {:X} ({} bit)", f.id, f.mask, if f.ext { 29 } else { 11 })));
@@ -262,8 +262,8 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
     } else if cfg.termination {
         send(Ev::Error("This board cannot switch the 120 Ω resistor by software.".into(), 1));
     }
-    if !info.elmue() {
-        return Err("This program needs the CANable 2.5 firmware (ElmüSoft). Update the adapter on the Firmware page.".into());
+    if !info.extended() {
+        return Err("This program needs the CANable 2.5 firmware. Update the adapter on the Firmware page.".into());
     }
     // firmware dates checked by HUD's open routine (ECU_Hacker 0x06002144)
     if info.sw_version <= candle::FW_MINIMUM {
@@ -280,7 +280,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
         flags |= f;
         Ok(())
     };
-    want(candle::F_ELMUE, "the ElmüSoft protocol")?;
+    want(candle::F_EXTENDED, "the extended CANable 2.5 protocol")?;
     if info.feature & candle::F_BLOBS != 0 {
         want(candle::F_BLOBS, "USB blobs")?;
     }
@@ -327,7 +327,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
                 }
                 Ok(Cmd::Raw(_)) => send(Ev::Error("Raw commands are only for Slcan adapters.".into(), 1)),
                 Ok(Cmd::Close) | Err(TryRecvError::Disconnected) => {
-                    let _ = candle::set_mode(&c.intf, channel, 0, candle::F_ELMUE);
+                    let _ = candle::set_mode(&c.intf, channel, 0, candle::F_EXTENDED);
                     return Ok(());
                 }
                 Err(TryRecvError::Empty) => break,
@@ -396,7 +396,7 @@ fn run_slcan(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result
     let mut other = Vec::new();
     let desc;
     let fd;
-    if info.elmue {
+    if info.extended {
         let mut modes = String::from("MDEF");
         modes.push(if cfg.auto_retransmit { 'A' } else { 'a' });
         if cfg.echo {
@@ -456,7 +456,7 @@ fn run_slcan(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result
 
     let mut marker: u8 = 0;
     let mut sent: Vec<Option<CanFrame>> = vec![None; 256];
-    let use_marker = info.elmue && cfg.echo;
+    let use_marker = info.extended && cfg.echo;
     let handle = |l: String, sent: &mut Vec<Option<CanFrame>>| {
         let t = l.trim_start_matches(['&', '$']);
         if t.is_empty() {
@@ -654,7 +654,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
                     log(l, 0);
                 }
                 board(format!("Slcan|{}|{}", info.board, info.mcu));
-                if info.elmue {
+                if info.extended {
                     let mut o = Vec::new();
                     if let Ok(b) = s.command("*Boot0:?", &mut o) {
                         log(format!("Pin BOOT0: {}", if b.trim_start_matches('+') == "1" { "enabled" } else { "disabled" }), 0);
@@ -685,7 +685,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
             AdapterRef::Slcan { port, .. } => {
                 let mut s = slcan::Slcan::open(&port)?;
                 let info = s.init()?;
-                if !info.elmue {
+                if !info.extended {
                     return Err("Identify needs the CANable 2.5 firmware.".into());
                 }
                 let mut o = Vec::new();
@@ -700,8 +700,8 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
                 AdapterRef::Slcan { port, .. } => {
                     let mut s = slcan::Slcan::open(&port)?;
                     let info = s.init()?;
-                    if !info.elmue {
-                        return Err("This feature needs the CANable 2.5 firmware from ElmüSoft.".into());
+                    if !info.extended {
+                        return Err("This feature needs the CANable 2.5 firmware. Update the adapter on the Firmware page.".into());
                     }
                     let mut o = Vec::new();
                     s.command("*Boot0:Off", &mut o)?;
@@ -724,7 +724,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
                 AdapterRef::Slcan { port, .. } => {
                     let mut s = slcan::Slcan::open(&port)?;
                     let info = s.init()?;
-                    if !info.elmue {
+                    if !info.extended {
                         return Err("The adapter has a legacy firmware. Enter DFU mode manually: reconnect it with the BOOT jumper set / BOOT button pressed.".into());
                     }
                     let mut o = Vec::new();
@@ -826,7 +826,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
     }
 }
 
-/// Firmware source: the CAN Bench fork of ElmüSoft's CANable 2.5 firmware, so firmware and app stay compatible.
+/// Firmware source: CAN Bench's own CANable 2.5 firmware repository, so firmware and app stay compatible.
 pub const FIRMWARE_REPO: &str = "clawntl/CANable-2.5-firmware-Slcan-and-Candlelight";
 
 fn github_json(url: &str) -> Result<serde_json::Value, String> {

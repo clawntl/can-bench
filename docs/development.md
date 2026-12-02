@@ -25,7 +25,7 @@ app/src/
                  card/widget/layout/sequence definitions and their validation
   script.rs      sequences: the Rhai engine, script functions, measurement windows, reply waiting
   device.rs      adapter discovery and the worker threads (Candlelight, Slcan, demo, firmware tasks)
-  candle.rs      Candlelight / gs_usb + ElmüSoft protocol over USB (nusb)
+  candle.rs      Candlelight / gs_usb + extended CANable 2.5 protocol over USB (nusb)
   slcan.rs       Slcan ASCII protocol over the serial port
   timing.rs      bit-timing search (baud + sample point)
   dfu.rs         DfuSe flashing through the STM32 ROM bootloader

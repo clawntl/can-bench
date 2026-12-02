@@ -34,7 +34,7 @@ See `docs/development.md` for the full map and the thread model. Key points:
   `app/src/app/devtab.rs` + `dash.rs` are the Device page.
 - The window never touches USB: `device.rs` runs one worker thread per open adapter
   (`Cmd` in, `Ev` out). Periodic frames are scheduled in that thread (`periodic.rs`).
-- Protocol code: `candle.rs` (Candlelight/gs_usb + ElmüSoft extensions), `slcan.rs`, `dfu.rs`
+- Protocol code: `candle.rs` (Candlelight/gs_usb + extended protocol), `slcan.rs`, `dfu.rs`
   + `dfufile.rs` (DfuSe flashing). Protocol constants and their sources: `app/MECHANICS.md`.
 - `profile.rs` = device profile TOML schema/decoder; its reference is `profiles/README.md` —
   keep them in step. Unit tests load `profiles/bldc-driver.toml` and every complete README
