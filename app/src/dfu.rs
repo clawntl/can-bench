@@ -88,10 +88,14 @@ pub fn status_text(s: u8) -> &'static str {
 impl Dfu {
     pub fn open(dev: &nusb::Device) -> Result<Self, String> {
         let intf = dev.detach_and_claim_interface(0).wait().map_err(|e| {
-            format!(
-                "Cannot open the STM32 bootloader ({e}). It needs the WinUSB driver: install it once for \"STM32 BOOTLOADER\" \
-                 (for example with STM32CubeProgrammer's DFU driver or Zadig → WinUSB)."
-            )
+            if cfg!(windows) {
+                format!(
+                    "Cannot open the STM32 bootloader ({e}). It needs the WinUSB driver: install it once for \"STM32 BOOTLOADER\" \
+                     (for example with STM32CubeProgrammer's DFU driver or Zadig → WinUSB)."
+                )
+            } else {
+                format!("Cannot open the STM32 bootloader ({e}).{}", crate::device::linux_permission_hint(&e.to_string()))
+            }
         })?;
         let _ = intf.set_alt_setting(0).wait();
         let mut layout = Layout { name: "Internal Flash".into(), start: FLASH_START, page_size: 2048, pages: 64 };
@@ -166,7 +170,7 @@ impl Dfu {
             let s = self.get_status()?;
             if s.state == 10 || s.status != 0 {
                 let _ = self.clr_status();
-                return Err(format!("Bootloader error: {}", status_text(s.status)));
+                return Err(format!("Bootloader error: {} (status {}, state {})", status_text(s.status), s.status, s.state));
             }
             if s.state == 4 || s.state == 3 {
                 std::thread::sleep(Duration::from_millis(s.poll_ms.clamp(1, 1000) as u64));
@@ -187,20 +191,22 @@ impl Dfu {
     }
 
     pub fn set_address(&self, a: u32) -> Result<(), String> {
-        self.command(0x21, Some(a))
+        self.command(0x21, Some(a)).map_err(|e| format!("Set address 0x{a:08X}: {e}"))
     }
     pub fn erase_page(&self, a: u32) -> Result<(), String> {
-        self.command(0x41, Some(a))
+        self.command(0x41, Some(a)).map_err(|e| format!("Erasing page 0x{a:08X}: {e}"))
     }
 
     pub fn write(&self, addr: u32, data: &[u8], progress: &mut dyn FnMut(usize)) -> Result<(), String> {
+        let data = pad_to_double_words(data);
         let ts = self.transfer as usize;
         let mut off = 0;
         while off < data.len() {
             let n = ts.min(data.len() - off);
-            self.set_address(addr + off as u32)?;
+            let at = addr + off as u32;
+            self.set_address(at)?;
             self.out(1, 2, &data[off..off + n])?;
-            self.wait_done()?;
+            self.wait_done().map_err(|e| format!("Writing {n} bytes at 0x{at:08X}: {e}"))?;
             off += n;
             progress(off);
         }
@@ -252,8 +258,27 @@ impl Dfu {
     }
 }
 
+/// STM32G0/G4 flash is written in 64-bit double words: the bootloader rejects a block whose
+/// length is not a multiple of 8. Pads with 0xFF, the value of erased flash.
+fn pad_to_double_words(data: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if data.len() % 8 == 0 {
+        return data.into();
+    }
+    let mut v = data.to_vec();
+    v.resize(data.len().div_ceil(8) * 8, 0xFF);
+    v.into()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn padding() {
+        assert_eq!(super::pad_to_double_words(&[1; 16]).len(), 16);
+        let p = super::pad_to_double_words(&[1; 39118]);
+        assert_eq!(p.len(), 39120);
+        assert_eq!(&p[39118..], &[0xFF, 0xFF]);
+    }
+
     #[test]
     fn layout() {
         let l = super::parse_layout("@Internal Flash  /0x08000000/64*02Kg").unwrap();

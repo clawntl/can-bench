@@ -122,7 +122,7 @@ jobs:
               cp -r ../profiles "$OUT/$NAME/"
               (cd "$OUT" && 7z a -tzip "$NAME.zip" "$NAME" > /dev/null) ;;
             Linux)
-              cp "$BIN" ../README.md ../CHANGELOG.md ../LICENSE ../packaging/linux/99-can-bench.rules \
+              cp "$BIN" ../README.md ../CHANGELOG.md ../LICENSE ../packaging/linux/60-can-bench.rules \
                  ../packaging/linux/can-bench.desktop ../packaging/linux/can-bench.svg "$OUT/$NAME/"
               cp -r ../profiles "$OUT/$NAME/"
               tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME" ;;
@@ -228,7 +228,7 @@ jobs:
           | `can-bench-*-windows-x64-setup.exe` | Windows installer: Start menu entry, uninstaller, no admin rights needed |
           | `can-bench-*-windows-x64.zip` | Windows, portable |
           | `can-bench-*-x86_64.pkg.tar.zst` | Arch / CachyOS: `sudo pacman -U` it (includes the udev rules) |
-          | `can-bench-*-linux-x64.tar.gz` | Other Linux: unpack, install `99-can-bench.rules` to `/etc/udev/rules.d/` |
+          | `can-bench-*-linux-x64.tar.gz` | Other Linux: unpack, install `60-can-bench.rules` to `/etc/udev/rules.d/` |
           | `can-bench-*-macos-arm64.zip` / `-macos-x64.zip` | macOS (Apple Silicon / Intel): right-click → Open the first time |
 
           CAN Bench updates itself: it offers new releases when it starts (click the version in the top-right corner).

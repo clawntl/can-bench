@@ -36,10 +36,10 @@ To build the Arch package yourself instead: clone the repository, then
 | **Linux** | udev rule. CAN Bench detaches the kernel `gs_usb` driver while it has the adapter open | `/dev/ttyACM*`: udev rule, or be in the `dialout` group | udev rule |
 | **macOS** | none | `/dev/cu.usbmodem*` | none |
 
-Linux udev rules (from the download, or [`packaging/linux/99-can-bench.rules`](../packaging/linux/99-can-bench.rules)):
+Linux udev rules (from the download, or [`packaging/linux/60-can-bench.rules`](../packaging/linux/60-can-bench.rules)):
 
 ```sh
-sudo cp 99-can-bench.rules /etc/udev/rules.d/
+sudo cp 60-can-bench.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 # then unplug and replug the adapter
 ```
@@ -218,6 +218,7 @@ profile itself when you save it.
 
 | Problem | Try |
 |---|---|
+| Linux: "permission denied" when opening | The udev rules are missing or old: install `60-can-bench.rules` (the Arch package does), delete an old `/etc/udev/rules.d/99-can-bench.rules`, run `sudo udevadm control --reload && sudo udevadm trigger`, replug the adapter. |
 | Adapter not listed | Click ⟳ Refresh. Windows: Candlelight needs the WinUSB driver. Linux: install the udev rules and replug. |
 | "Cannot claim the adapter" | Another program (or another CAN Bench window) has it open. On Linux, check nothing else uses `can0`. |
 | Frames are sent but never acknowledged (no olive echo) | No other node on the bus, wrong baudrate, missing 120 Ω termination, or the adapter is in Silent mode. |

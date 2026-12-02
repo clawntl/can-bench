@@ -5,6 +5,16 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Linux: adapters could not be opened ("permission denied")**, also with the Arch package. The
+  udev rule file is now `60-can-bench.rules`: as `99-…` it ran after systemd hands out access to
+  the logged-in user, so it had no effect. If you copied `99-can-bench.rules` to
+  `/etc/udev/rules.d/` yourself, delete it and install the new file. When Linux refuses access,
+  CAN Bench now says what to do.
+- **Firmware update failed with "Bootloader error: ?"** (seen on Windows with a WeAct Studio v2).
+  The last block of a firmware file is now padded to a multiple of 8 bytes, as STM32G0/G4 flash is
+  written in 8-byte steps, and bootloader errors now name the step, the address and the
+  bootloader's status codes.
+
 ## v0.2.0 (2026-12-01)
 
 - **Updates itself:** CAN Bench checks GitHub for a new release when it starts and shows

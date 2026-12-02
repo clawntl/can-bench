@@ -93,7 +93,19 @@ fn open_usb(id: nusb::DeviceId) -> Result<nusb::Device, String> {
         .map_err(|e| e.to_string())?
         .find(|d| d.id() == id)
         .ok_or("The adapter is not connected anymore")?;
-    info.open().wait().map_err(|e| format!("Cannot open the USB device: {e}"))
+    info.open().wait().map_err(|e| format!("Cannot open the USB device: {e}.{}", linux_permission_hint(&e.to_string())))
+}
+
+/// What to do when Linux refuses access to a USB device (empty elsewhere and for other errors).
+pub fn linux_permission_hint(err: &str) -> &'static str {
+    let denied = err.contains("ermission denied") || err.contains("errno 13") || err.contains("EACCES");
+    if cfg!(target_os = "linux") && denied {
+        " Linux does not let you use this adapter yet: install CAN Bench's udev rules \
+         (60-can-bench.rules: the Arch package does this, otherwise copy it to /etc/udev/rules.d/), \
+         then unplug and replug the adapter. See the user guide, \"Drivers and permissions\"."
+    } else {
+        ""
+    }
 }
 
 // ===================================================================== terminal
@@ -610,7 +622,7 @@ fn find_bootloader() -> Result<nusb::Device, String> {
         .map_err(|e| e.to_string())?
         .find(|d| d.vendor_id() == dfu::VID && d.product_id() == dfu::PID)
         .ok_or("No adapter in DFU mode was found. Click 'Enter DFU mode' first (or reconnect it with the BOOT jumper set).")?;
-    info.open().wait().map_err(|e| format!("Cannot open the bootloader: {e}"))
+    info.open().wait().map_err(|e| format!("Cannot open the bootloader: {e}.{}", linux_permission_hint(&e.to_string())))
 }
 
 fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -> Result<(), String> {
