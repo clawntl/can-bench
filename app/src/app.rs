@@ -1938,13 +1938,25 @@ impl App {
         let page_bg = th((241, 244, 249), (28, 31, 38));
 
         // ---- how it works: three steps across the top ------------------------------------------
-        egui::Panel::top("fwsteps").frame(egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 0 }).fill(page_bg)).show(ui, |ui| {
+        egui::Panel::top("fwsteps").frame(egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 12 }).fill(page_bg)).show(ui, |ui| {
             ui.columns(3, |cols| {
                 let steps = [
                     ("1", "Adapter", "Pick it and click Enter DFU mode."),
                     ("2", "Firmware file", "Choose the file for your board: Candlelight = USB, Slcan = serial port."),
                     ("3", "Flash", "Erased, written and verified, then it restarts. A failed update can simply be repeated."),
                 ];
+                // all three cards as high as the one whose text wraps to the most lines
+                let text_w = cols[0].available_width() - 20.0 - 22.0 - cols[0].spacing().item_spacing.x;
+                let text_h = steps
+                    .iter()
+                    .map(|(_, _, text)| {
+                        egui::WidgetText::from(RichText::new(*text))
+                            .into_galley(&cols[0], Some(egui::TextWrapMode::Wrap), text_w, egui::TextStyle::Body)
+                            .size()
+                            .y
+                    })
+                    .fold(0.0, f32::max);
+                let card_h = cols[0].text_style_height(&egui::TextStyle::Body) + cols[0].spacing().item_spacing.y + text_h;
                 for (col, (n, title, text)) in cols.iter_mut().zip(steps) {
                     egui::Frame::new()
                         .fill(th((228, 236, 250), (36, 45, 64)))
@@ -1952,6 +1964,7 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(10, 6))
                         .show(col, |ui| {
                             ui.set_width(ui.available_width());
+                            ui.set_min_height(card_h);
                             ui.horizontal(|ui| {
                                 let accent = th((45, 90, 170), (110, 160, 240));
                                 let (r, painter) = ui.allocate_painter(egui::vec2(22.0, 22.0), egui::Sense::hover());
