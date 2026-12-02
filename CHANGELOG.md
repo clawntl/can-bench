@@ -5,6 +5,9 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Slcan: sending no longer fails after a short delay** of the computer ("Write failed: The semaphore timeout
+  period has expired" on Windows): a write may now take up to 1 s instead of 5 ms.
+
 ## v0.3.0 (2026-12-02)
 
 - **Fixed: flashing failed with "Bootloader error: ?"** on STM32G4 adapters such as the WeAct Studio

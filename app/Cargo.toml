@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 eframe = "0.37"
 # protocol code: Rust/ in the firmware repository. Working on both: see its Rust/README.md
-canable25 = { git = "https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight", rev = "575aa076097e037a858b3d491e29cb8206b16049" }
+canable25 = { git = "https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight", rev = "0248824a34cc403a2587b37807b2fd5a29d3349a" }
 nusb = "0.2"
 serialport = "4"
 rfd = "0.18"

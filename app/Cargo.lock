@@ -595,7 +595,7 @@ dependencies = [
 [[package]]
 name = "canable25"
 version = "0.1.0"
-source = "git+https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight?rev=575aa076097e037a858b3d491e29cb8206b16049#575aa076097e037a858b3d491e29cb8206b16049"
+source = "git+https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight?rev=0248824a34cc403a2587b37807b2fd5a29d3349a#0248824a34cc403a2587b37807b2fd5a29d3349a"
 dependencies = [
  "nusb",
  "serialport",
