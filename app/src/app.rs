@@ -1208,55 +1208,26 @@ impl App {
         t
     }
 
-    /// The adapter photos, fitted into `width` × `height` so the column never scrolls: one or two side
-    /// by side with their names below (one line, the full name on hover), more as a list with each
-    /// name beside its photo.
-    fn show_photos(&mut self, ui: &mut egui::Ui, photos: &'static [crate::photos::Photo], width: f32, height: f32) {
+    /// Photos with captions, `per_row` side by side, each fitted into a box `width` wide.
+    fn show_photos(&mut self, ui: &mut egui::Ui, photos: &'static [crate::photos::Photo], width: f32, per_row: usize) {
         let tex: Vec<_> = photos.iter().map(|p| (self.photo_texture(p), p.caption)).collect();
-        let fit = |t: &egui::TextureHandle, bw: f32, bh: f32| {
-            let [w, h] = t.size();
-            let scale = (bw / w as f32).min(bh / h as f32);
-            egui::vec2(w as f32 * scale, h as f32 * scale)
-        };
-        let spacing = ui.spacing().item_spacing;
-        let line_h = ui.text_style_height(&egui::TextStyle::Body);
-        if tex.len() <= 2 {
-            let n = tex.len() as f32;
-            let box_w = ((width - spacing.x * (n - 1.0)) / n).min(320.0);
-            let box_h = (box_w * 0.62).min(height - line_h - spacing.y).max(20.0);
+        let box_h = width * 0.62;
+        for row in tex.chunks(per_row.max(1)) {
             ui.horizontal(|ui| {
-                for (t, caption) in &tex {
-                    let size = fit(t, box_w, box_h);
+                for (t, caption) in row {
+                    let [w, h] = t.size();
+                    let scale = (width / w as f32).min(box_h / h as f32);
+                    let size = egui::vec2(w as f32 * scale, h as f32 * scale);
                     ui.vertical(|ui| {
-                        ui.set_width(box_w);
-                        ui.add_space(box_h - size.y); // align the photos at the bottom
+                        ui.set_width(width);
+                        if per_row > 1 {
+                            ui.add_space(box_h - size.y); // side by side: align the photos at the bottom
+                        }
                         ui.image((t.id(), size));
-                        ui.add(egui::Label::new(RichText::new(*caption).color(C_TIME())).truncate());
+                        ui.label(RichText::new(*caption).color(C_TIME()));
                     });
                 }
             });
-        } else {
-            // in a very low window, show the rows that fit and name the rest on hover
-            let min_row = line_h + 6.0;
-            let fit_rows = (((height + spacing.y) / (min_row + spacing.y)) as usize).max(1);
-            let shown = if fit_rows >= tex.len() { tex.len() } else { fit_rows - 1 };
-            let rows = shown as f32 + if shown < tex.len() { 1.0 } else { 0.0 };
-            let row_h = ((height - spacing.y * (rows - 1.0)) / rows).clamp(min_row, 90.0);
-            let box_w = (row_h * 1.8).min(width * 0.5);
-            for (t, caption) in &tex[..shown] {
-                let size = fit(t, box_w, row_h);
-                ui.allocate_ui_with_layout(egui::vec2(width, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.allocate_ui_with_layout(egui::vec2(box_w, row_h), egui::Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
-                        ui.image((t.id(), size));
-                    });
-                    ui.add(egui::Label::new(RichText::new(*caption).color(C_TIME())).truncate());
-                });
-            }
-            if shown < tex.len() {
-                let rest: Vec<&str> = tex[shown..].iter().map(|(_, c)| *c).collect();
-                let more = if shown == 0 { format!("{} adapters", tex.len()) } else { format!("+ {} more", rest.len()) };
-                ui.label(RichText::new(more).color(C_TIME())).on_hover_text(rest.join("\n"));
-            }
         }
     }
 
@@ -1280,10 +1251,17 @@ impl App {
             ui.label(RichText::new(hint).color(C_TIME()));
         }
         ui.add_space(4.0);
-        // the panel grows with its content, so never ask for more than its usual width
-        let width = ui.available_width().min(370.0);
-        let height = ui.available_height() - 14.0;
-        self.show_photos(ui, photos, width, height);
+        // the panel grows with its content, so never ask for more than its usual width;
+        // and the column does not scroll, so the photos shrink to the height that is left
+        let avail = ui.available_width().min(370.0);
+        let per_row = match photos.len() { 1 => 1, 2 | 4 => 2, _ => 3 };
+        let rows = photos.len().div_ceil(per_row) as f32;
+        let gap = 8.0 * (per_row as f32 - 1.0);
+        let by_width = if per_row == 1 { avail.min(320.0) } else { (avail - gap) / per_row as f32 };
+        let caption_h = if per_row > 1 { 46.0 } else { 24.0 };
+        let by_height = ((ui.available_height() - 14.0) / rows - caption_h) / 0.62;
+        let w = by_width.min(by_height).max(40.0);
+        self.show_photos(ui, photos, w, per_row);
         });
     }
 
