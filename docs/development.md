@@ -52,8 +52,9 @@ canable25::
   can       CanFrame, hex parsing, host filters; timing: bit-timing search (baud + sample point)
 ```
 
-`app/Cargo.toml` takes it from git and `Cargo.lock` pins the commit; after a change there, run
-setting `rev` in `app/Cargo.toml` to the commit on the firmware's `main`, then `cargo update -p canable25`. To build against a local checkout of the firmware repository, add a
+`app/Cargo.toml` takes it from git, pinned with `rev` to a commit on the firmware's `main`, so builds don't
+depend on a branch. After a change there, set the new `rev` and run `cargo update -p canable25`. To build
+against a local checkout of the firmware repository, add a
 `[patch]` in `app/.cargo/config.toml` (not committed) as its `Rust/README.md` shows.
 
 ## Threads
