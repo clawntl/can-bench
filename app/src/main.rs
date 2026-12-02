@@ -6,6 +6,7 @@ mod candle;
 mod device;
 mod dfu;
 mod dfufile;
+mod fwmatch;
 mod periodic;
 mod profile;
 mod script;

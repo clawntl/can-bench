@@ -3,6 +3,7 @@
 use crate::can::{self, CanFrame};
 use crate::device::{self, AdapterRef, BusMode, Cmd, Ev, FwEv, FwTask, Link, OpenConfig};
 use crate::dfufile;
+use crate::fwmatch::{self, Detected};
 use crate::update;
 use crate::periodic::{self, Entry, Job, TxSpec};
 use eframe::egui::{self, Color32, RichText};
@@ -183,7 +184,18 @@ pub struct App {
     fw_rx: Option<Receiver<FwEv>>,
     fw_progress: Option<(f32, String)>,
     fw_leave: bool,
-    fw_board: Option<(String, String, String)>,
+    /// what the selected adapter's firmware reported (or was remembered under its serial number)
+    fw_board: Option<Detected>,
+    /// adapter key (fwmatch::adapter_key) that `fw_board` belongs to
+    fw_board_key: Option<String>,
+    /// the selected file was chosen automatically, so a better match may replace it
+    fw_auto: bool,
+    /// scroll the file list to the selected file (after an automatic selection)
+    fw_scroll: bool,
+    /// adapters seen before, so they are recognised in DFU mode
+    fw_known: fwmatch::Known,
+    /// adapters (by label) whose firmware was already asked automatically
+    fw_detect_tried: HashSet<String>,
     fw_identify: bool,
     // app updates
     upd: Upd,
@@ -229,6 +241,10 @@ struct Upd {
     window: bool,
     /// check at start (saved in update-check.txt)
     auto: bool,
+}
+
+fn known_adapters_file() -> PathBuf {
+    own_firmware_dir().parent().map(|p| p.join("adapters.txt")).unwrap_or_else(|| PathBuf::from("adapters.txt"))
 }
 
 fn update_check_file() -> PathBuf {
@@ -318,6 +334,11 @@ impl App {
             fw_progress: None,
             fw_leave: true,
             fw_board: None,
+            fw_board_key: None,
+            fw_auto: false,
+            fw_scroll: false,
+            fw_known: fwmatch::Known::load(&known_adapters_file()),
+            fw_detect_tried: HashSet::new(),
             fw_identify: false,
             upd: Upd { auto: std::fs::read_to_string(update_check_file()).map(|s| s.trim() != "off").unwrap_or(true), ..Default::default() },
             dev: DevState::new(),
@@ -977,10 +998,20 @@ impl App {
             match e {
                 FwEv::Log(s, 9) => {
                     let mut p = s.split('|');
-                    let k = p.next().unwrap_or("").to_string();
-                    let b = p.next().unwrap_or("").to_string();
-                    let m = p.next().unwrap_or("").to_string();
-                    self.fw_board = Some((k, b, m));
+                    let d = Detected {
+                        kind: p.next().unwrap_or("").to_string(),
+                        board: p.next().unwrap_or("").to_string(),
+                        mcu: p.next().unwrap_or("").to_string(),
+                    };
+                    let key = self.selected().and_then(|a| fwmatch::adapter_key(a.serial()));
+                    if let Some(k) = &key {
+                        if !d.board.is_empty() {
+                            self.fw_known.remember(k, &d);
+                        }
+                    }
+                    self.fw_board = Some(d);
+                    self.fw_board_key = key;
+                    self.auto_select_firmware();
                 }
                 FwEv::Log(s, lvl) => {
                     let kind = match lvl {
@@ -997,15 +1028,59 @@ impl App {
         if done {
             self.fw_rx = None;
             self.refresh();
+            self.scan_firmware();
+            self.auto_select_firmware();
         }
     }
 
+    /// Same firmware type as the adapter runs now, for its board and processor.
     fn fw_matches(&self, f: &FwFile) -> bool {
-        match &self.fw_board {
-            Some((k, b, m)) if !b.is_empty() => {
-                f.kind.starts_with(k.as_str()) && f.board.eq_ignore_ascii_case(b) && m.to_ascii_uppercase().starts_with(&f.mcu.to_ascii_uppercase())
+        self.fw_board.as_ref().is_some_and(|d| fwmatch::matches(d, &f.kind, &f.board, &f.mcu))
+    }
+
+    /// For the adapter's board and processor, but the other firmware type (Slcan / Candlelight).
+    fn fw_fits_other_kind(&self, f: &FwFile) -> bool {
+        !self.fw_matches(f) && self.fw_board.as_ref().is_some_and(|d| fwmatch::fits_board(d, &f.board, &f.mcu))
+    }
+
+    /// Selects the file that matches the adapter, unless the user picked one.
+    fn auto_select_firmware(&mut self) {
+        if self.fw_sel.is_some() && !self.fw_auto {
+            return;
+        }
+        let best = (0..self.fw_files.len()).find(|&i| self.fw_files[i].file.is_some() && self.fw_matches(&self.fw_files[i]));
+        self.fw_scroll |= best.is_some() && best != self.fw_sel;
+        self.fw_sel = best;
+        self.fw_auto = best.is_some();
+    }
+
+    /// Firmware page, every frame: work out which adapter is selected and what it is.
+    /// - normal mode: ask its firmware once (only while it is not open on the CAN Terminal page,
+    ///   since a firmware task closes the connection);
+    /// - DFU mode: the bootloader cannot say, so use what was detected under its serial number.
+    fn detect_adapter(&mut self, ctx: &egui::Context) {
+        let Some(a) = self.selected() else { return };
+        let key = fwmatch::adapter_key(a.serial());
+        if key.is_some() && key != self.fw_board_key {
+            // another adapter: forget the old one's board and an automatic selection
+            self.fw_board = key.as_deref().and_then(|k| self.fw_known.get(k)).cloned();
+            self.fw_board_key = key.clone();
+            if self.fw_auto {
+                self.fw_sel = None;
             }
-            _ => false,
+            if let (AdapterRef::Bootloader { .. }, Some(d)) = (&a, &self.fw_board) {
+                let text = format!("Recognised this adapter from before: {}.", d.describe());
+                self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Info, text });
+            }
+            self.auto_select_firmware();
+        }
+        let ask = matches!(a, AdapterRef::Candle { .. } | AdapterRef::Slcan { .. })
+            && self.link.is_none()
+            && !self.fw_busy()
+            && !self.fw_detect_tried.contains(a.label());
+        if ask {
+            self.fw_detect_tried.insert(a.label().to_string());
+            self.fw_start(ctx, FwTask::Describe(a), "Reading the adapter's firmware, board and processor…");
         }
     }
 }
@@ -1429,6 +1504,9 @@ impl App {
     }
 
     fn firmware_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.shot.is_none() {
+            self.detect_adapter(ctx);
+        }
         let busy = self.fw_busy();
         egui::Panel::bottom("fwlog").resizable(true).default_size(210.0).frame(egui::Frame::new().inner_margin(egui::Margin::same(10)).fill(th((236, 240, 247), (30, 33, 40)))).show(ui, |ui| {
             if let Some((p, s)) = &self.fw_progress {
@@ -1459,6 +1537,10 @@ impl App {
                     for (i, a) in self.adapters.iter().enumerate() {
                         if ui.selectable_value(&mut self.sel, i, a.label()).clicked() {
                             self.fw_board = None;
+                            self.fw_board_key = None;
+                            if self.fw_auto {
+                                self.fw_sel = None;
+                            }
                         }
                     }
                 });
@@ -1474,10 +1556,13 @@ impl App {
                 Some(AdapterRef::Bootloader { .. }) => "Firmware update mode (DFU): ready to flash.".to_string(),
                 Some(_) => "Normal mode: switch to DFU mode to flash it.".to_string(),
             }).color(if in_dfu { C_RX() } else { C_TEXT() }));
-            if let Some((k, b, m)) = &self.fw_board {
-                if !b.is_empty() {
-                    ui.label(RichText::new(format!("Running: {k} firmware, board {b}, {m}")).color(C_INFO()));
+            if let Some(d) = &self.fw_board {
+                if !d.board.is_empty() {
+                    let what = if in_dfu { "Detected before DFU mode" } else { "Running" };
+                    ui.label(RichText::new(format!("{what}: {}", d.describe())).color(C_INFO()));
                 }
+            } else if in_dfu {
+                ui.label(RichText::new("Board unknown: pick the firmware for your board yourself, or switch to DFU mode from CAN Bench next time so it can recognise the adapter.").small().color(C_TIME()));
             }
             ui.add_space(6.0);
             ui.add_enabled_ui(!busy && sel.is_some(), |ui| {
@@ -1555,6 +1640,18 @@ impl App {
             });
             let dirs: Vec<String> = self.fw_dirs.iter().map(|d| d.display().to_string()).collect();
             ui.label(RichText::new(format!("Folders: {}", dirs.join("  |  "))).small().color(C_TIME()));
+            if let Some(d) = self.fw_board.clone().filter(|d| !d.board.is_empty()) {
+                let sel = self.fw_sel.and_then(|i| self.fw_files.get(i));
+                let (text, col) = match sel {
+                    Some(f) if self.fw_auto => (format!("✔ Selected for your adapter ({}): {}", d.describe(), f.name), C_RX()),
+                    _ if !self.fw_files.iter().any(|f| self.fw_matches(f)) => (
+                        format!("No {} file for your adapter ({}) yet: click 'Get latest from GitHub'.", d.kind, d.describe()),
+                        C_WARN(),
+                    ),
+                    _ => (format!("Your adapter: {}. Files marked ✔ fit it.", d.describe()), C_INFO()),
+                };
+                ui.label(RichText::new(text).color(col));
+            }
             ui.add_space(4.0);
             egui::Frame::new().fill(th((255, 255, 255), (20, 22, 27))).stroke(egui::Stroke::new(1.0, th((190, 198, 215), (70, 76, 90)))).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.set_min_height((ui.available_height() - 60.0).max(120.0));
@@ -1572,9 +1669,14 @@ impl App {
                             if m {
                                 rt = rt.strong().color(C_RX());
                             }
-                            if ui.selectable_label(self.fw_sel == Some(i), rt).on_hover_text(f.path.display().to_string()).clicked() {
+                            let row = ui.selectable_label(self.fw_sel == Some(i), rt).on_hover_text(f.path.display().to_string());
+                            if self.fw_scroll && self.fw_sel == Some(i) {
+                                row.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if row.clicked() {
                                 clicked = Some(i);
                             }
+                            let other = self.fw_fits_other_kind(f);
                             ui.label(&f.board);
                             ui.label(&f.mcu);
                             ui.label(if f.size > 0 { format!("{:.1} KB", f.size as f32 / 1024.0) } else { "–".into() });
@@ -1582,13 +1684,17 @@ impl App {
                                 ui.label(RichText::new(e).color(C_ERR()).small());
                             } else if m {
                                 ui.label(RichText::new("✔ matches your adapter").color(C_RX()).small());
+                            } else if other {
+                                ui.label(RichText::new("✔ fits your adapter (other firmware type)").color(C_INFO()).small());
                             } else {
                                 ui.label("");
                             }
                             ui.end_row();
                         }
+                        self.fw_scroll = false;
                         if let Some(i) = clicked {
                             self.fw_sel = Some(i);
+                            self.fw_auto = false;
                         }
                     });
                     if self.fw_files.is_empty() {
@@ -1614,7 +1720,12 @@ impl App {
                 }
                 ui.checkbox(&mut self.fw_leave, "Leave DFU mode afterwards");
                 if let Some(f) = self.fw_sel.and_then(|i| self.fw_files.get(i)) {
-                    ui.label(RichText::new(format!("Selected: {}", f.name)).color(C_TIME()));
+                    let wrong = self.fw_board.as_ref().is_some_and(|d| !d.board.is_empty() && !fwmatch::fits_board(d, &f.board, &f.mcu));
+                    if wrong {
+                        ui.label(RichText::new(format!("⚠ {} is not made for your adapter's board or processor", f.name)).color(C_WARN()).strong());
+                    } else {
+                        ui.label(RichText::new(format!("Selected: {}", f.name)).color(C_TIME()));
+                    }
                 }
             });
         });

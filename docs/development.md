@@ -30,6 +30,7 @@ app/src/
   timing.rs      bit-timing search (baud + sample point)
   dfu.rs         DfuSe flashing through the STM32 ROM bootloader
   dfufile.rs     .dfu file parser
+  fwmatch.rs     which firmware file fits an adapter; adapters remembered across DFU mode by serial number
   update.rs      in-app updates from the latest GitHub release (per installation type)
   sim.rs         the --demo bus: two simulated BLDC-Driver nodes
 profiles/        device profiles and the profile format reference

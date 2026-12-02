@@ -5,6 +5,13 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Firmware Update page selects the right firmware for you.** It reads the adapter's firmware
+  type, board and processor when you open the page, pre-selects the matching file, and still knows
+  the adapter after *Enter DFU mode* (it is recognised by its serial number). Files for the other
+  firmware type that fit the board are marked, and a warning appears if the chosen file is for a
+  different board or processor. Before, *matches your adapter* never appeared for boards whose
+  name has spaces, such as WeAct Studio v2.
+
 - **Linux: adapters could not be opened ("permission denied")**, also with the Arch package. The
   udev rule file is now `60-can-bench.rules`: as `99-…` it ran after systemd hands out access to
   the logged-in user, so it had no effect. If you copied `99-can-bench.rules` to

@@ -12,11 +12,11 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdapterRef {
     /// Candlelight channel: USB device id + interface number + channel index
-    Candle { id: nusb::DeviceId, interface: u8, channel: u8, label: String },
+    Candle { id: nusb::DeviceId, interface: u8, channel: u8, label: String, serial: String },
     /// Slcan COM port
-    Slcan { port: String, label: String },
+    Slcan { port: String, label: String, serial: String },
     /// STM32 bootloader in DFU mode
-    Bootloader { id: nusb::DeviceId, label: String },
+    Bootloader { id: nusb::DeviceId, label: String, serial: String },
     /// `--demo`: virtual adapter with simulated BLDC-Driver nodes (no hardware)
     Demo { label: String },
 }
@@ -25,6 +25,13 @@ pub enum AdapterRef {
 pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl AdapterRef {
+    /// The USB serial number (empty if unknown): see `fwmatch::adapter_key`.
+    pub fn serial(&self) -> &str {
+        match self {
+            AdapterRef::Candle { serial, .. } | AdapterRef::Slcan { serial, .. } | AdapterRef::Bootloader { serial, .. } => serial,
+            AdapterRef::Demo { .. } => "",
+        }
+    }
     pub fn label(&self) -> &str {
         match self {
             AdapterRef::Candle { label, .. } | AdapterRef::Slcan { label, .. } | AdapterRef::Bootloader { label, .. } | AdapterRef::Demo { label } => label,
@@ -59,10 +66,11 @@ pub fn scan() -> Vec<AdapterRef> {
                     } else {
                         format!("{product} – {serial}")
                     };
-                    out.push(AdapterRef::Candle { id: d.id(), interface: intf, channel: ch, label });
+                    out.push(AdapterRef::Candle { id: d.id(), interface: intf, channel: ch, label, serial: serial.clone() });
                 }
             } else if vp == (dfu::VID, dfu::PID) {
-                out.push(AdapterRef::Bootloader { id: d.id(), label: format!("STM32 bootloader (DFU mode) – {}", d.serial_number().unwrap_or("")) });
+                let serial = d.serial_number().unwrap_or("").to_string();
+                out.push(AdapterRef::Bootloader { id: d.id(), label: format!("STM32 bootloader (DFU mode) – {serial}"), serial });
             }
         }
     }
@@ -80,7 +88,7 @@ pub fn scan() -> Vec<AdapterRef> {
                 } else {
                     format!("{} – {} (not a known CANable)", p.port_name, prod)
                 };
-                out.push(AdapterRef::Slcan { port: p.port_name.clone(), label });
+                out.push(AdapterRef::Slcan { port: p.port_name.clone(), label, serial: u.serial_number.clone().unwrap_or_default() });
             }
         }
     }

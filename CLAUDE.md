@@ -52,6 +52,10 @@ See `docs/development.md` for the full map and the thread model. Key points:
 - **Firmware** comes from the fork `clawntl/CANable-2.5-firmware-Slcan-and-Candlelight`
   (latest release's `.dfu` assets, else its `Binary Files` folder). The protocol code must stay
   compatible with that firmware; change both repos together.
+- **Board names**: the firmware reports `ADAPTER_NAME` ("WeAct Studio v2"), files are named by
+  `TARGET_BOARD` ("WeActStudioV2"). `fwmatch::board_key` compares them without spaces/case and has
+  aliases for names that differ more ("MKS Makerbase V2.5" → `MakerbaseV25`); add one when the
+  firmware gets a board whose two names differ. Unit tests list every board.
 - The Arch `PKGBUILD` builds the checkout it lives in and reads the version from `app/Cargo.toml`.
 
 ## Releases

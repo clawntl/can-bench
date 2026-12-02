@@ -165,7 +165,15 @@ the Auto test.
    *Get latest* downloads the `.dfu` files of the latest release of
    [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight/releases),
    the firmware fork CAN Bench is tested with (based on ElmüSoft's CANable 2.5 firmware).
-   Files that match your adapter's board are marked ✔. Slcan = COM port, Candlelight = USB.
+   **The right file is selected for you:** when the adapter runs a CANable 2.5 firmware, CAN Bench
+   reads its firmware type, board and processor as soon as you open this page (while the adapter is
+   not open on the CAN Terminal page), selects the matching file and says so above the list. The
+   adapter is remembered by its serial number, so it is still recognised after *Enter DFU mode*,
+   and the next time you use it. Files for the same board with the other firmware type are marked
+   *fits your adapter (other firmware type)*: Slcan = COM port, Candlelight = USB. Choosing a file
+   yourself always wins; a warning appears if it is not made for the detected board or processor.
+   An adapter that was already in DFU mode when CAN Bench first saw it (BOOT button) cannot be
+   recognised: pick the file for your board yourself.
 3. Click **⚡ Flash firmware**. The flash is erased, written and verified, then the adapter restarts.
 
 The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be repeated.
@@ -211,7 +219,7 @@ $p.ExitCode
 | Linux | `$XDG_DATA_HOME/CanBench` or `~/.local/share/CanBench` |
 
 It holds `Firmware/` (downloaded and added firmware files), `periodic.json` (the periodic list),
-`profile.txt` (the last device profile), `theme.txt` and `update-check.txt` (*off* when the check at start is switched off). The Device page layout is stored in the
+`profile.txt` (the last device profile), `theme.txt`, `update-check.txt` (*off* when the check at start is switched off) and `adapters.txt` (adapters seen on the Firmware page, to recognise them in DFU mode). The Device page layout is stored in the
 profile itself when you save it.
 
 ## Troubleshooting
