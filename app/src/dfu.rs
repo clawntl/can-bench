@@ -220,19 +220,23 @@ impl Dfu {
 
     pub fn read(&self, addr: u32, len: usize, progress: &mut dyn FnMut(usize)) -> Result<Vec<u8>, String> {
         let ts = self.transfer as usize;
+        // DfuSe: set the address pointer once, then UPLOAD blocks 2, 3, 4, … (block n reads at
+        // pointer + (n - 2) × wTransferSize). After an UPLOAD the bootloader is in dfuUPLOAD-IDLE,
+        // where it stalls a new Set Address command.
+        let _ = self.abort();
+        self.set_address(addr)?;
+        self.abort()?; // dfuDNLOAD-IDLE → dfuIDLE, where UPLOAD is allowed
         let mut out = Vec::with_capacity(len);
-        let mut off = 0;
-        while off < len {
-            let n = ts.min(len - off);
-            self.set_address(addr + off as u32)?;
-            self.abort()?; // back to dfuIDLE before UPLOAD
-            let chunk = self.inp(2, 2, n as u16)?;
+        let mut block: u16 = 2;
+        while out.len() < len {
+            let n = ts.min(len - out.len());
+            let chunk = self.inp(2, block, n as u16).map_err(|e| format!("Reading at 0x{:08X}: {e}", addr as usize + out.len()))?;
             if chunk.is_empty() {
                 break;
             }
             out.extend_from_slice(&chunk);
-            off += chunk.len();
-            progress(off);
+            block += 1;
+            progress(out.len());
         }
         let _ = self.abort();
         Ok(out)
