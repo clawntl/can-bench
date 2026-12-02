@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- Empty progress bars (firmware *Idle*, busload 0 %) no longer show a small filled stub.
+
 - **Flashing warns about old firmware.** When the downloaded firmware files are older than the latest
   release on GitHub, *Flash firmware* offers to download the new release and flash that instead.
 - **Firmware Update page without scrolling.** The steps are shown in a strip across the top instead of a

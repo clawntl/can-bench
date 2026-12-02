@@ -525,7 +525,7 @@ impl App {
                 }
                 if let Some((p, s)) = &self.upd.progress {
                     ui.add_space(6.0);
-                    ui.add(egui::ProgressBar::new(*p).text(s.as_str()).corner_radius(6.0));
+                    ui.add(empty_bar(egui::ProgressBar::new(*p), *p).text(s.as_str()).corner_radius(6.0));
                 }
 
                 // what's new
@@ -1315,6 +1315,12 @@ fn baud_text(b: u32) -> String {
     }
 }
 
+/// egui draws a progress bar's fill at least as wide as its rounded corners, which leaves a stub
+/// at 0: hide the fill then.
+fn empty_bar(bar: egui::ProgressBar, value: f32) -> egui::ProgressBar {
+    if value <= 0.0 { bar.fill(Color32::TRANSPARENT) } else { bar }
+}
+
 /// Release notes (GitHub Markdown) as readable text: headings, bullets (with their wrapped lines
 /// joined), tables; emphasis and code marks removed.
 fn release_notes(ui: &mut egui::Ui, md: &str) {
@@ -1764,7 +1770,7 @@ impl App {
                 ui.separator();
                 let bl = self.busload.filter(|(_, t)| t.elapsed() < Duration::from_secs(5)).map(|b| b.0).unwrap_or(0);
                 ui.label("Busload:");
-                ui.add(egui::ProgressBar::new(bl as f32 / 100.0).desired_width(120.0).text(format!("{bl} %")));
+                ui.add(empty_bar(egui::ProgressBar::new(bl as f32 / 100.0), bl as f32).desired_width(120.0).text(format!("{bl} %")));
                 ui.separator();
                 let col = match self.bus_state.1 {
                     0 => th((40, 120, 40), (110, 210, 110)),
@@ -1964,8 +1970,8 @@ impl App {
         // ---- log at the bottom -------------------------------------------------------------
         egui::Panel::bottom("fwlog").resizable(true).default_size(150.0).frame(egui::Frame::new().inner_margin(egui::Margin::same(12)).fill(page_bg)).show(ui, |ui| {
             match &self.fw_progress {
-                Some((p, s)) => ui.add(egui::ProgressBar::new(*p).text(s.as_str()).show_percentage().corner_radius(6.0)),
-                None => ui.add(egui::ProgressBar::new(0.0).text(if busy { "Working…" } else { "Idle" }).corner_radius(6.0)),
+                Some((p, s)) => ui.add(empty_bar(egui::ProgressBar::new(*p), *p).text(s.as_str()).show_percentage().corner_radius(6.0)),
+                None => ui.add(empty_bar(egui::ProgressBar::new(0.0), 0.0).text(if busy { "Working…" } else { "Idle" }).corner_radius(6.0)),
             };
             ui.add_space(6.0);
             fw_card(ui, |ui| {
