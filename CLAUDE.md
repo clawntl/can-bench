@@ -74,7 +74,9 @@ Never tag or bump versions by hand. Add user-facing changes under `## Unreleased
 Actions → **Release** → Run workflow (patch/minor/major/none): `tools/bump_version.py` bumps
 `app/Cargo.toml` + `Cargo.lock` and the changelog, commits to `main`, and `build.yml` publishes.
 `build.yml` runs on every push and builds everything (incl. installer and Arch package) but only
-publishes when called by the Release workflow for a version without a tag.
+publishes when called by the Release workflow for a version without a tag. Pushes to other branches
+than `main` publish a pre-release `test-<branch>` (replaced each push; never "latest", so the updater
+ignores it) for testers and the firmware repo's `canable-hwtest`.
 
 ## Conventions
 

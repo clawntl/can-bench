@@ -202,6 +202,33 @@ jobs:
           path: packaging/arch/can-bench-*.pkg.tar.zst
           if-no-files-found: error
 
+  # Builds of branches other than main are published as a pre-release "test-<branch>", replaced on
+  # every push, so testers (and the firmware repository's canable-hwtest) can download them without
+  # signing in. A pre-release is never "latest": installed copies never update to it.
+  test-build:
+    needs: [build, arch]
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != 'main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: test-build-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Publish the test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="test-${GITHUB_REF_NAME//\//-}"
+          mkdir dist
+          find art -type f -exec cp {} dist/ \;
+          ls -l dist
+          gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+            --title "Test build: $GITHUB_REF_NAME" \
+            --notes "Automatic build of branch \`$GITHUB_REF_NAME\` ($GITHUB_SHA) for testing. Not a release; replaced on every push."
+
   release:
     needs: [version, build, arch]
     if: needs.version.outputs.release == 'true'
