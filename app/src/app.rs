@@ -192,6 +192,8 @@ pub struct App {
     fw_auto: bool,
     /// scroll the file list to the selected file (after an automatic selection)
     fw_scroll: bool,
+    /// adapter photos, decoded on first use
+    photo_tex: std::collections::HashMap<&'static str, egui::TextureHandle>,
     /// adapters seen before, so they are recognised in DFU mode
     fw_known: fwmatch::Known,
     /// adapters (by label) whose firmware was already asked automatically
@@ -337,6 +339,7 @@ impl App {
             fw_board_key: None,
             fw_auto: false,
             fw_scroll: false,
+            photo_tex: Default::default(),
             fw_known: fwmatch::Known::load(&known_adapters_file()),
             fw_detect_tried: HashSet::new(),
             fw_identify: false,
@@ -1069,6 +1072,68 @@ impl App {
         !self.fw_matches(f) && self.fw_board.as_ref().is_some_and(|d| fwmatch::fits_board(d, &f.board, &f.mcu))
     }
 
+    fn photo_texture(&mut self, p: &'static crate::photos::Photo) -> egui::TextureHandle {
+        if let Some(t) = self.photo_tex.get(p.id) {
+            return t.clone();
+        }
+        let img = image::load_from_memory(p.png).map(|i| i.into_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+        let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+        let t = self.ctx.load_texture(p.id, ci, egui::TextureOptions::LINEAR);
+        self.photo_tex.insert(p.id, t.clone());
+        t
+    }
+
+    /// Photos with captions, `per_row` side by side, each fitted into a box `width` wide.
+    fn show_photos(&mut self, ui: &mut egui::Ui, photos: &'static [crate::photos::Photo], width: f32, per_row: usize) {
+        let tex: Vec<_> = photos.iter().map(|p| (self.photo_texture(p), p.caption)).collect();
+        let box_h = width * 0.62;
+        for row in tex.chunks(per_row.max(1)) {
+            ui.horizontal(|ui| {
+                for (t, caption) in row {
+                    let [w, h] = t.size();
+                    let scale = (width / w as f32).min(box_h / h as f32);
+                    let size = egui::vec2(w as f32 * scale, h as f32 * scale);
+                    ui.vertical(|ui| {
+                        ui.set_width(width);
+                        if per_row > 1 {
+                            ui.add_space(box_h - size.y); // side by side: align the photos at the bottom
+                        }
+                        ui.image((t.id(), size));
+                        ui.label(RichText::new(*caption).small().color(C_TIME()));
+                    });
+                }
+            });
+        }
+    }
+
+    /// Left panel: what the adapter looks like, to check the right firmware is chosen.
+    fn adapter_photo_panel(&mut self, ui: &mut egui::Ui, in_dfu: bool) {
+        let detected = self.fw_board.as_ref().filter(|d| !d.board.is_empty()).map(|d| d.board.clone());
+        let selected = self.fw_sel.and_then(|i| self.fw_files.get(i)).map(|f| f.board.clone()).filter(|b| !b.is_empty());
+        let (title, hint, photos): (String, &str, &'static [crate::photos::Photo]) = if let Some(b) = &detected {
+            (format!("Your adapter ({b})"), "", crate::photos::for_board(b))
+        } else if let Some(b) = &selected {
+            ("The selected firmware is for".into(), "Check that your adapter is one of these.", crate::photos::for_board(b))
+        } else if in_dfu {
+            ("Adapter unknown".into(), "Select a firmware file to see which adapter it is for.", std::slice::from_ref(&crate::photos::UNKNOWN))
+        } else {
+            return;
+        };
+        let photos = if photos.is_empty() { std::slice::from_ref(&crate::photos::UNKNOWN) } else { photos };
+        ui.add_space(8.0);
+        ui.label(RichText::new(title).strong());
+        if !hint.is_empty() {
+            ui.label(RichText::new(hint).small().color(C_TIME()));
+        }
+        // the panel grows with its content, so never ask for more than its usual width
+        let avail = ui.available_width().min(370.0);
+        match photos.len() {
+            1 => self.show_photos(ui, photos, avail.min(300.0), 1),
+            2 => self.show_photos(ui, photos, (avail - 12.0) / 2.0, 2),
+            _ => self.show_photos(ui, photos, (avail - 24.0) / 3.0, 3),
+        }
+    }
+
     /// Selects the file that matches the adapter, unless the user picked one.
     fn auto_select_firmware(&mut self) {
         if self.fw_sel.is_some() && !self.fw_auto {
@@ -1579,86 +1644,89 @@ impl App {
         });
 
         egui::Panel::left("fwdev").default_size(390.0).resizable(true).frame(egui::Frame::new().inner_margin(egui::Margin::same(10)).fill(th((244, 246, 251), (34, 37, 45)))).show(ui, |ui| {
-            ui.label(RichText::new("1.  Adapter").strong().size(16.0).color(th((40, 70, 140), (130, 170, 240))));
-            ui.horizontal(|ui| {
-                let text = self.adapters.get(self.sel).map(|a| a.label().to_string()).unwrap_or_else(|| "No adapter found".into());
-                egui::ComboBox::from_id_salt("fwadapter").width(290.0).selected_text(text).show_ui(ui, |ui| {
-                    for (i, a) in self.adapters.iter().enumerate() {
-                        if ui.selectable_value(&mut self.sel, i, a.label()).clicked() {
-                            self.fw_board = None;
-                            self.fw_board_key = None;
-                            if self.fw_auto {
-                                self.fw_sel = None;
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.label(RichText::new("1.  Adapter").strong().size(16.0).color(th((40, 70, 140), (130, 170, 240))));
+                ui.horizontal(|ui| {
+                    let text = self.adapters.get(self.sel).map(|a| a.label().to_string()).unwrap_or_else(|| "No adapter found".into());
+                    egui::ComboBox::from_id_salt("fwadapter").width(290.0).selected_text(text).show_ui(ui, |ui| {
+                        for (i, a) in self.adapters.iter().enumerate() {
+                            if ui.selectable_value(&mut self.sel, i, a.label()).clicked() {
+                                self.fw_board = None;
+                                self.fw_board_key = None;
+                                if self.fw_auto {
+                                    self.fw_sel = None;
+                                }
                             }
                         }
+                    });
+                    if ui.button("⟳").on_hover_text("Refresh").clicked() {
+                        self.refresh();
                     }
                 });
-                if ui.button("⟳").on_hover_text("Refresh").clicked() {
-                    self.refresh();
+                let sel = self.selected();
+                let in_dfu = matches!(sel, Some(AdapterRef::Bootloader { .. }));
+                ui.add_space(4.0);
+                ui.label(RichText::new(match &sel {
+                    None => "Connect a CANable adapter by USB.".to_string(),
+                    Some(AdapterRef::Bootloader { .. }) => "Firmware update mode (DFU): ready to flash.".to_string(),
+                    Some(_) => "Normal mode: switch to DFU mode to flash it.".to_string(),
+                }).color(if in_dfu { C_RX() } else { C_TEXT() }));
+                if let Some(d) = &self.fw_board {
+                    if !d.board.is_empty() {
+                        let what = if in_dfu { "Detected before DFU mode" } else { "Running" };
+                        ui.label(RichText::new(format!("{what}: {}", d.describe())).color(C_INFO()));
+                    }
+                } else if in_dfu {
+                    ui.label(RichText::new("Board unknown: pick the firmware for your board yourself, or switch to DFU mode from CAN Bench next time so it can recognise the adapter.").small().color(C_TIME()));
                 }
-            });
-            let sel = self.selected();
-            let in_dfu = matches!(sel, Some(AdapterRef::Bootloader { .. }));
-            ui.add_space(4.0);
-            ui.label(RichText::new(match &sel {
-                None => "Connect a CANable adapter by USB.".to_string(),
-                Some(AdapterRef::Bootloader { .. }) => "Firmware update mode (DFU): ready to flash.".to_string(),
-                Some(_) => "Normal mode: switch to DFU mode to flash it.".to_string(),
-            }).color(if in_dfu { C_RX() } else { C_TEXT() }));
-            if let Some(d) = &self.fw_board {
-                if !d.board.is_empty() {
-                    let what = if in_dfu { "Detected before DFU mode" } else { "Running" };
-                    ui.label(RichText::new(format!("{what}: {}", d.describe())).color(C_INFO()));
-                }
-            } else if in_dfu {
-                ui.label(RichText::new("Board unknown: pick the firmware for your board yourself, or switch to DFU mode from CAN Bench next time so it can recognise the adapter.").small().color(C_TIME()));
-            }
-            ui.add_space(6.0);
-            ui.add_enabled_ui(!busy && sel.is_some(), |ui| {
-                egui::Grid::new("fwbtn").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
-                    let w = egui::vec2(175.0, 28.0);
-                    if ui.add_sized(w, egui::Button::new("ℹ  Show details")).clicked() {
-                        let a = sel.clone().unwrap();
-                        self.fw_start(ctx, FwTask::Describe(a), "Reading adapter details…");
-                    }
-                    if ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new(if self.fw_identify { "💡  Stop blinking" } else { "💡  Identify (blink)" }))).inner.clicked() {
-                        self.fw_identify = !self.fw_identify;
-                        let a = sel.clone().unwrap();
-                        self.fw_start(ctx, FwTask::Identify(a, self.fw_identify), "Identify");
-                    }
-                    ui.end_row();
-                    if ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new("⬇  Enter DFU mode").fill(th((255, 236, 200), (110, 80, 30))))).inner.on_hover_text("Switch the adapter into firmware update mode (no jumper needed with CANable 2.5 firmware)").clicked() {
-                        let a = sel.clone().unwrap();
-                        self.fw_start(ctx, FwTask::EnterDfu(a), "Enter DFU mode");
-                    }
-                    if ui.add_enabled_ui(in_dfu, |ui| ui.add_sized(w, egui::Button::new("⬆  Leave DFU mode"))).inner.on_hover_text("Restart the adapter with its firmware").clicked() {
-                        self.fw_start(ctx, FwTask::Leave, "Leave DFU mode");
-                    }
-                    ui.end_row();
-                    if ui.add_enabled_ui(in_dfu, |ui| ui.add_sized(w, egui::Button::new("💾  Back up firmware"))).inner.on_hover_text("Read the current firmware into a .dfu file").clicked() {
-                        let name = format!("Backup {}.dfu", chrono::Local::now().format("%Y-%m-%d %H-%M"));
-                        if let Some(p) = rfd::FileDialog::new().set_directory(&self.own_fw_dir).set_file_name(&name).add_filter("DFU", &["dfu"]).save_file() {
-                            self.fw_start(ctx, FwTask::Backup(p), "Backing up the current firmware");
+                ui.add_space(6.0);
+                ui.add_enabled_ui(!busy && sel.is_some(), |ui| {
+                    egui::Grid::new("fwbtn").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+                        let w = egui::vec2(175.0, 28.0);
+                        if ui.add_sized(w, egui::Button::new("ℹ  Show details")).clicked() {
+                            let a = sel.clone().unwrap();
+                            self.fw_start(ctx, FwTask::Describe(a), "Reading adapter details…");
                         }
-                    }
-                    // only boards that fall into DFU mode by themselves need (and allow) it
-                    let boot0 = self.board_caps().is_none_or(|(_, c)| c.boot0_fix);
-                    if boot0 && ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new("⏚  Disable pin BOOT0"))).inner.on_hover_text("For boards that fall into DFU mode by themselves (e.g. MKS Makerbase, Oleksii). 'Enter DFU mode' re-enables it.").clicked() {
-                        let a = sel.clone().unwrap();
-                        self.fw_start(ctx, FwTask::DisableBoot0(a), "Disable pin BOOT0");
-                    }
-                    ui.end_row();
+                        if ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new(if self.fw_identify { "💡  Stop blinking" } else { "💡  Identify (blink)" }))).inner.clicked() {
+                            self.fw_identify = !self.fw_identify;
+                            let a = sel.clone().unwrap();
+                            self.fw_start(ctx, FwTask::Identify(a, self.fw_identify), "Identify");
+                        }
+                        ui.end_row();
+                        if ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new("⬇  Enter DFU mode").fill(th((255, 236, 200), (110, 80, 30))))).inner.on_hover_text("Switch the adapter into firmware update mode (no jumper needed with CANable 2.5 firmware)").clicked() {
+                            let a = sel.clone().unwrap();
+                            self.fw_start(ctx, FwTask::EnterDfu(a), "Enter DFU mode");
+                        }
+                        if ui.add_enabled_ui(in_dfu, |ui| ui.add_sized(w, egui::Button::new("⬆  Leave DFU mode"))).inner.on_hover_text("Restart the adapter with its firmware").clicked() {
+                            self.fw_start(ctx, FwTask::Leave, "Leave DFU mode");
+                        }
+                        ui.end_row();
+                        if ui.add_enabled_ui(in_dfu, |ui| ui.add_sized(w, egui::Button::new("💾  Back up firmware"))).inner.on_hover_text("Read the current firmware into a .dfu file").clicked() {
+                            let name = format!("Backup {}.dfu", chrono::Local::now().format("%Y-%m-%d %H-%M"));
+                            if let Some(p) = rfd::FileDialog::new().set_directory(&self.own_fw_dir).set_file_name(&name).add_filter("DFU", &["dfu"]).save_file() {
+                                self.fw_start(ctx, FwTask::Backup(p), "Backing up the current firmware");
+                            }
+                        }
+                        // only boards that fall into DFU mode by themselves need (and allow) it
+                        let boot0 = self.board_caps().is_none_or(|(_, c)| c.boot0_fix);
+                        if boot0 && ui.add_enabled_ui(!in_dfu, |ui| ui.add_sized(w, egui::Button::new("⏚  Disable pin BOOT0"))).inner.on_hover_text("For boards that fall into DFU mode by themselves (e.g. MKS Makerbase, Oleksii). 'Enter DFU mode' re-enables it.").clicked() {
+                            let a = sel.clone().unwrap();
+                            self.fw_start(ctx, FwTask::DisableBoot0(a), "Disable pin BOOT0");
+                        }
+                        ui.end_row();
+                    });
                 });
+                self.adapter_photo_panel(ui, in_dfu);
+                ui.add_space(10.0);
+                ui.separator();
+                ui.label(RichText::new("How it works").strong());
+                ui.label(RichText::new(
+                    "1. Pick your adapter and click 'Enter DFU mode'.\n\
+                     2. Pick the firmware made for your board (Slcan = COM port, Candlelight = USB).\n\
+                     3. Click 'Flash firmware'. It is erased, written and verified, then the adapter restarts.\n\
+                     The STM32 bootloader cannot be damaged, so a failed update can simply be repeated.",
+                ).small().color(th((70, 75, 90), (175, 180, 195))));
             });
-            ui.add_space(10.0);
-            ui.separator();
-            ui.label(RichText::new("How it works").strong());
-            ui.label(RichText::new(
-                "1. Pick your adapter and click 'Enter DFU mode'.\n\
-                 2. Pick the firmware made for your board (Slcan = COM port, Candlelight = USB).\n\
-                 3. Click 'Flash firmware'. It is erased, written and verified, then the adapter restarts.\n\
-                 The STM32 bootloader cannot be damaged, so a failed update can simply be repeated.",
-            ).small().color(th((70, 75, 90), (175, 180, 195))));
         });
 
         egui::CentralPanel::default_margins().show(ui, |ui| {
@@ -1707,13 +1775,49 @@ impl App {
             egui::Frame::new().fill(th((255, 255, 255), (20, 22, 27))).stroke(egui::Stroke::new(1.0, th((190, 198, 215), (70, 76, 90)))).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.set_min_height((ui.available_height() - 60.0).max(120.0));
                 egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - 50.0).show(ui, |ui| {
-                    egui::Grid::new("fwfiles").striped(true).num_columns(5).spacing([18.0, 4.0]).show(ui, |ui| {
-                        for h in ["Firmware", "Board", "Processor", "Size", ""] {
+                    // first photo of each file's board, for the thumbnail column
+                    let thumbs: Vec<Option<(egui::TextureHandle, &'static [crate::photos::Photo])>> = (0..self.fw_files.len())
+                        .map(|i| {
+                            let photos = crate::photos::for_board(&self.fw_files[i].board);
+                            photos.first().map(|p| (self.photo_texture(p), photos))
+                        })
+                        .collect();
+                    let mut hover_tex: Vec<(&'static [crate::photos::Photo], Vec<egui::TextureHandle>)> = Vec::new();
+                    for t in thumbs.iter().flatten() {
+                        if !hover_tex.iter().any(|(p, _)| std::ptr::eq(*p, t.1)) {
+                            let all = t.1.iter().map(|p| self.photo_texture(p)).collect();
+                            hover_tex.push((t.1, all));
+                        }
+                    }
+                    egui::Grid::new("fwfiles").striped(true).num_columns(6).spacing([14.0, 4.0]).show(ui, |ui| {
+                        for h in ["", "Firmware", "Board", "Processor", "Size", ""] {
                             ui.label(RichText::new(h).strong());
                         }
                         ui.end_row();
                         let mut clicked = None;
                         for (i, f) in self.fw_files.iter().enumerate() {
+                            match &thumbs[i] {
+                                Some((t, photos)) => {
+                                    let [w, h] = t.size();
+                                    let th_h = 26.0;
+                                    let size = egui::vec2((th_h * w as f32 / h as f32).min(64.0), th_h);
+                                    let r = ui.add(egui::Image::new((t.id(), size)).sense(egui::Sense::click()));
+                                    let all = hover_tex.iter().find(|(p, _)| std::ptr::eq(*p, *photos)).map(|(_, v)| v.clone()).unwrap_or_default();
+                                    let r = r.on_hover_ui(|ui| {
+                                        for (tex, p) in all.iter().zip(photos.iter()) {
+                                            let [w, h] = tex.size();
+                                            ui.image((tex.id(), egui::vec2(240.0, 240.0 * h as f32 / w as f32)));
+                                            ui.label(RichText::new(p.caption).small());
+                                        }
+                                    });
+                                    if r.clicked() {
+                                        clicked = Some(i);
+                                    }
+                                }
+                                None => {
+                                    ui.label("");
+                                }
+                            }
                             let m = self.fw_matches(f);
                             let label = if f.kind.is_empty() { f.name.clone() } else { f.kind.clone() };
                             let mut rt = RichText::new(label);

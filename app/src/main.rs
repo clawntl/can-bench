@@ -9,6 +9,7 @@ mod dfu;
 mod dfufile;
 mod fwmatch;
 mod periodic;
+mod photos;
 mod profile;
 mod script;
 mod sim;

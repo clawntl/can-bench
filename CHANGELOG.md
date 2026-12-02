@@ -5,6 +5,11 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Adapter photos on the Firmware Update page.** Each firmware file shows a photo of the adapters it
+  is for (hover for all of them), and the left side shows your adapter, or the adapters the selected
+  file is for, so you can compare with the one in your hand. Boards without a photo yet show a
+  placeholder.
+
 - **Controls follow the adapter.** For adapters with the CANable 2.5 firmware, CAN Bench knows the
   board from its USB name and shows it under the adapter list (e.g. "WeAct Studio v2 · CAN FD up to
   5M baud"). It hides the termination switch on boards without a software switch (all current ones),
