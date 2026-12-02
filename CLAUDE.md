@@ -35,9 +35,9 @@ See `docs/development.md` for the full map and the thread model. Key points:
 - The window never touches USB: `device.rs` runs one worker thread per open adapter
   (`Cmd` in, `Ev` out). Periodic frames are scheduled in that thread (`periodic.rs`).
 - **Protocol code is not in this repo**: it is the crate `canable25` in the firmware fork's `Rust/`
-  (git dependency in `app/Cargo.toml`, pinned in `Cargo.lock`): `candle`, `slcan`, `dfu`, `dfufile`,
+  (git dependency in `app/Cargo.toml`, pinned with `rev` to a commit on its `main`, never to a branch): `candle`, `slcan`, `dfu`, `dfufile`,
   `boards`, `fwmatch`, `can`, `timing`. `main.rs` imports these modules, so `crate::candle` etc. still
-  work. Change them there, then `cargo update -p canable25` here (to build against a local checkout,
+  work. Change them there, then set the new `rev` in `app/Cargo.toml` and run `cargo update -p canable25` here (to build against a local checkout,
   see the crate's `Rust/README.md`). Protocol constants and their sources: `app/MECHANICS.md`.
 - `profile.rs` = device profile TOML schema/decoder; its reference is `profiles/README.md` —
   keep them in step. Unit tests load `profiles/bldc-driver.toml` and every complete README
