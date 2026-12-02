@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.1 (2026-12-02)
+
 - **Slcan: sending no longer fails after a short delay** of the computer ("Write failed: The semaphore timeout
   period has expired" on Windows): a write may now take up to 1 s instead of 5 ms.
 
