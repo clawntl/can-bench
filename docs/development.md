@@ -129,7 +129,10 @@ list, theme or firmware folder paths in the pictures.
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs for every push and pull
 request: it tests and builds Windows (zip **and** Inno Setup installer), Linux (tar.gz, on Ubuntu
 22.04 for an older glibc), the Arch package (`makepkg` in an `archlinux:base-devel` container, then
-installed with `pacman -U` as a check) and macOS arm64/x64. Ordinary pushes never publish anything.
+installed with `pacman -U` as a check) and macOS arm64/x64. Pushes to `main` never publish anything;
+pushes to other branches publish their build as a pre-release `test-<branch>` (replaced on every push),
+so it can be downloaded without signing in to GitHub. Pre-releases are never "latest": the in-app
+updater does not offer them.
 
 To release:
 
