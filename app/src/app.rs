@@ -1224,7 +1224,7 @@ impl App {
                             ui.add_space(box_h - size.y); // side by side: align the photos at the bottom
                         }
                         ui.image((t.id(), size));
-                        ui.label(RichText::new(*caption).color(C_TIME()));
+                        ui.label(RichText::new(*caption).small().color(C_TIME()));
                     });
                 }
             });
@@ -1246,22 +1246,17 @@ impl App {
         };
         let photos = if photos.is_empty() { std::slice::from_ref(&crate::photos::UNKNOWN) } else { photos };
         fw_card(ui, |ui| {
-        ui.label(RichText::new(title).strong().size(15.0));
+        ui.label(RichText::new(title).strong());
         if !hint.is_empty() {
-            ui.label(RichText::new(hint).color(C_TIME()));
+            ui.label(RichText::new(hint).small().color(C_TIME()));
         }
-        ui.add_space(4.0);
-        // the panel grows with its content, so never ask for more than its usual width;
-        // and the column does not scroll, so the photos shrink to the height that is left
+        // the panel grows with its content, so never ask for more than its usual width
         let avail = ui.available_width().min(370.0);
-        let per_row = match photos.len() { 1 => 1, 2 | 4 => 2, _ => 3 };
-        let rows = photos.len().div_ceil(per_row) as f32;
-        let gap = 8.0 * (per_row as f32 - 1.0);
-        let by_width = if per_row == 1 { avail.min(320.0) } else { (avail - gap) / per_row as f32 };
-        let caption_h = if per_row > 1 { 46.0 } else { 24.0 };
-        let by_height = ((ui.available_height() - 14.0) / rows - caption_h) / 0.62;
-        let w = by_width.min(by_height).max(40.0);
-        self.show_photos(ui, photos, w, per_row);
+        match photos.len() {
+            1 => self.show_photos(ui, photos, avail.min(300.0), 1),
+            2 => self.show_photos(ui, photos, (avail - 12.0) / 2.0, 2),
+            _ => self.show_photos(ui, photos, (avail - 24.0) / 3.0, 3),
+        }
         });
     }
 
