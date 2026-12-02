@@ -25,11 +25,15 @@ app/src/
                  card/widget/layout/sequence definitions and their validation
   script.rs      sequences: the Rhai engine, script functions, measurement windows, reply waiting
   device.rs      adapter discovery and the worker threads (Candlelight, Slcan, demo, firmware tasks)
-  candle.rs      Candlelight / gs_usb + ElmüSoft protocol over USB (nusb)
+  candle.rs      Candlelight / gs_usb + extended CANable 2.5 protocol over USB (nusb)
   slcan.rs       Slcan ASCII protocol over the serial port
   timing.rs      bit-timing search (baud + sample point)
   dfu.rs         DfuSe flashing through the STM32 ROM bootloader
   dfufile.rs     .dfu file parser
+  boards.rs      what each CANable 2.5 board can do (termination, CAN FD, max bitrate, BOOT0, channels),
+                 mirrors Firmware/settings.h of the firmware repository
+  photos.rs      adapter photos for the Firmware page (app/assets/adapters, backgrounds removed)
+  fwmatch.rs     which firmware file fits an adapter; adapters remembered across DFU mode by serial number
   update.rs      in-app updates from the latest GitHub release (per installation type)
   sim.rs         the --demo bus: two simulated BLDC-Driver nodes
 profiles/        device profiles and the profile format reference
@@ -125,7 +129,10 @@ list, theme or firmware folder paths in the pictures.
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs for every push and pull
 request: it tests and builds Windows (zip **and** Inno Setup installer), Linux (tar.gz, on Ubuntu
 22.04 for an older glibc), the Arch package (`makepkg` in an `archlinux:base-devel` container, then
-installed with `pacman -U` as a check) and macOS arm64/x64. Ordinary pushes never publish anything.
+installed with `pacman -U` as a check) and macOS arm64/x64. Pushes to `main` never publish anything;
+pushes to other branches publish their build as a pre-release `test-<branch>` (replaced on every push),
+so it can be downloaded without signing in to GitHub. Pre-releases are never "latest": the in-app
+updater does not offer them.
 
 To release:
 

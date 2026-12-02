@@ -34,7 +34,7 @@ See `docs/development.md` for the full map and the thread model. Key points:
   `app/src/app/devtab.rs` + `dash.rs` are the Device page.
 - The window never touches USB: `device.rs` runs one worker thread per open adapter
   (`Cmd` in, `Ev` out). Periodic frames are scheduled in that thread (`periodic.rs`).
-- Protocol code: `candle.rs` (Candlelight/gs_usb + ElmüSoft extensions), `slcan.rs`, `dfu.rs`
+- Protocol code: `candle.rs` (Candlelight/gs_usb + extended protocol), `slcan.rs`, `dfu.rs`
   + `dfufile.rs` (DfuSe flashing). Protocol constants and their sources: `app/MECHANICS.md`.
 - `profile.rs` = device profile TOML schema/decoder; its reference is `profiles/README.md` —
   keep them in step. Unit tests load `profiles/bldc-driver.toml` and every complete README
@@ -52,6 +52,16 @@ See `docs/development.md` for the full map and the thread model. Key points:
 - **Firmware** comes from the fork `clawntl/CANable-2.5-firmware-Slcan-and-Candlelight`
   (latest release's `.dfu` assets, else its `Binary Files` folder). The protocol code must stay
   compatible with that firmware; change both repos together.
+- **Board names**: the firmware reports `ADAPTER_NAME` ("WeAct Studio v2"), files are named by
+  `TARGET_BOARD` ("WeActStudioV2"). `fwmatch::board_key` compares them without spaces/case and has
+  aliases for names that differ more ("MKS Makerbase V2.5" → `MakerbaseV25`); add one when the
+  firmware gets a board whose two names differ. Unit tests list every board.
+- **Board capabilities**: `boards.rs` mirrors the firmware's `Firmware/settings.h` (CAN FD, transceiver
+  limit, BOOT0 fix, channels, termination). The window hides or limits controls from it. Update it when
+  the firmware adds or changes a board.
+- **Icons**: `packaging/linux/can-bench.svg` is the source; `packaging/windows/can-bench.ico` (embedded
+  by `app/build.rs`), `packaging/macos/can-bench.icns` and `app/assets/icon-256.png` (window icon) are
+  rendered from it.
 - The Arch `PKGBUILD` builds the checkout it lives in and reads the version from `app/Cargo.toml`.
 
 ## Releases
@@ -61,7 +71,9 @@ Never tag or bump versions by hand. Add user-facing changes under `## Unreleased
 Actions → **Release** → Run workflow (patch/minor/major/none): `tools/bump_version.py` bumps
 `app/Cargo.toml` + `Cargo.lock` and the changelog, commits to `main`, and `build.yml` publishes.
 `build.yml` runs on every push and builds everything (incl. installer and Arch package) but only
-publishes when called by the Release workflow for a version without a tag.
+publishes when called by the Release workflow for a version without a tag. Pushes to other branches
+than `main` publish a pre-release `test-<branch>` (replaced each push; never "latest", so the updater
+ignores it) for testers and the firmware repo's `canable-hwtest`.
 
 ## Conventions
 

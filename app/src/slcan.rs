@@ -9,7 +9,7 @@ pub const IDS: [(u16, u16); 2] = [(0x16D0, 0x117E), (0xAD50, 0x60C4)];
 
 #[derive(Clone, Debug, Default)]
 pub struct SlcanInfo {
-    pub elmue: bool,
+    pub extended: bool,
     pub board: String,
     pub mcu: String,
     pub dev_id: u32,
@@ -31,7 +31,7 @@ pub fn parse_version(line: &str) -> SlcanInfo {
     if parts.len() < 7 {
         return i;
     }
-    i.elmue = true;
+    i.extended = true;
     for p in parts {
         let mut kv = p.splitn(2, ':');
         let k = kv.next().unwrap_or("").trim();
@@ -60,7 +60,7 @@ pub fn parse_version(line: &str) -> SlcanInfo {
 }
 
 pub fn info_lines(i: &SlcanInfo) -> Vec<String> {
-    if !i.elmue {
+    if !i.extended {
         return vec![format!("Legacy Slcan firmware: {}", i.raw)];
     }
     vec![
@@ -288,7 +288,7 @@ impl Slcan {
         let mut other = Vec::new();
         let v = self.command("V", &mut other)?;
         let info = parse_version(&v);
-        if info.elmue {
+        if info.extended {
             self.feedback = true;
             self.send_raw("MF\r")?;
             let start = Instant::now();

@@ -1,6 +1,9 @@
 # CAN Bench: let normal users open CANable 2.5 adapters without root.
-# Install:  sudo cp 99-can-bench.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+# Install:  sudo cp 60-can-bench.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
 # Then unplug and replug the adapter.
+#
+# The number must stay below 73: systemd gives the logged-in user access to devices tagged
+# "uaccess" in 73-seat-late.rules, so a tag added by a later rule file has no effect.
 
 # CANable 2.5 Candlelight firmware (WinUSB / gs_usb). CAN Bench detaches the kernel gs_usb driver
 # while it has the adapter open; it reattaches when you unplug the adapter.

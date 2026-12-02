@@ -5,6 +5,63 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Fixed: flashing failed with "Bootloader error: ?"** on STM32G4 adapters such as the WeAct Studio
+  v2 (Windows and Linux). CAN Bench sent the firmware in blocks larger than the STM32 bootloader takes;
+  it now uses the block size the bootloader reports. Verifying after flashing and *Back up firmware* failed
+  after the first block ("endpoint stalled"); they now read the flash the way the bootloader expects.
+
+- **Fixed: firmware downloaded from GitHub was not matched to the adapter.** GitHub stores the files
+  with dots instead of spaces ("Candlelight2.5.-.WeActStudioV2.-.STM32G431.dfu"), so the board and
+  processor were not recognised: no automatic selection, no photo. Files are now saved under their
+  proper names, and files already downloaded are recognised too.
+
+- The Adapter, Bus speed and Options boxes on the CAN Terminal page are the same height.
+
+- Empty progress bars (firmware *Idle*, busload 0 %) no longer show a small filled stub.
+
+- **Flashing warns about old firmware.** When the downloaded firmware files are older than the latest
+  release on GitHub, *Flash firmware* offers to download the new release and flash that instead.
+- **Firmware Update page without scrolling.** The steps are shown in a strip across the top instead of a
+  *How it works* box. The BigTreeTech U2C photo shows its
+  white connector again, and WeAct Studio v2 has a new photo.
+- **Clearer updates.** The header shows the CAN Bench logo; the version button reads
+  *ⓘ vX.Y.Z · Updates*, and its window is laid out more clearly with readable release notes. When a new
+  version is out, the window opens by itself when CAN Bench starts.
+
+- **Adapter photos on the Firmware Update page.** Each firmware file shows a photo of the adapters it
+  is for (hover for all of them), and the left side shows your adapter, or the adapters the selected
+  file is for, so you can compare with the one in your hand. Boards without a photo yet show a
+  placeholder.
+
+- **Controls follow the adapter.** For adapters with the CANable 2.5 firmware, CAN Bench knows the
+  board from its USB name and shows it under the adapter list (e.g. "WeAct Studio v2 · CAN FD up to
+  5M baud"). It hides the termination switch on boards without a software switch (all current ones),
+  disables CAN FD on classic-only boards (BigTreeTech U2C), offers only data bitrates the transceiver
+  can do, and shows *Disable pin BOOT0* only on boards that need it. Settings the adapter cannot do are
+  refused with a clear message before opening.
+- **Windows: CAN Bench has its icon** in Explorer, the taskbar, the title bar and the installer; macOS
+  app bundle too.
+
+- Adapters with the CANable 2.5 firmware are now called just that ("CANable 2.5") in the adapter
+  details, and messages about the extended protocol no longer name a person or company.
+
+- **Firmware Update page selects the right firmware for you.** It reads the adapter's firmware
+  type, board and processor when you open the page, pre-selects the matching file, and still knows
+  the adapter after *Enter DFU mode* (it is recognised by its serial number). Files for the other
+  firmware type that fit the board are marked, and a warning appears if the chosen file is for a
+  different board or processor. Before, *matches your adapter* never appeared for boards whose
+  name has spaces, such as WeAct Studio v2.
+
+- **Linux: adapters could not be opened ("permission denied")**, also with the Arch package. The
+  udev rule file is now `60-can-bench.rules`: as `99-…` it ran after systemd hands out access to
+  the logged-in user, so it had no effect. If you copied `99-can-bench.rules` to
+  `/etc/udev/rules.d/` yourself, delete it and install the new file. When Linux refuses access,
+  CAN Bench now says what to do.
+- **Firmware update failed with "Bootloader error: ?"** (seen on Windows with a WeAct Studio v2).
+  The last block of a firmware file is now padded to a multiple of 8 bytes, as STM32G0/G4 flash is
+  written in 8-byte steps, and bootloader errors now name the step, the address and the
+  bootloader's status codes.
+
 ## v0.2.0 (2026-12-01)
 
 - **Updates itself:** CAN Bench checks GitHub for a new release when it starts and shows

@@ -10,6 +10,8 @@
     <string>io.github.can-bench</string>
     <key>CFBundleExecutable</key>
     <string>can-bench</string>
+    <key>CFBundleIconFile</key>
+    <string>can-bench</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

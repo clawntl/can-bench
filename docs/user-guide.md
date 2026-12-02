@@ -36,20 +36,21 @@ To build the Arch package yourself instead: clone the repository, then
 | **Linux** | udev rule. CAN Bench detaches the kernel `gs_usb` driver while it has the adapter open | `/dev/ttyACM*`: udev rule, or be in the `dialout` group | udev rule |
 | **macOS** | none | `/dev/cu.usbmodem*` | none |
 
-Linux udev rules (from the download, or [`packaging/linux/99-can-bench.rules`](../packaging/linux/99-can-bench.rules)):
+Linux udev rules (from the download, or [`packaging/linux/60-can-bench.rules`](../packaging/linux/60-can-bench.rules)):
 
 ```sh
-sudo cp 99-can-bench.rules /etc/udev/rules.d/
+sudo cp 60-can-bench.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 # then unplug and replug the adapter
 ```
 
 ## Updating CAN Bench
 
-CAN Bench asks GitHub for the latest release when it starts. When there is a newer one, a green
-**⬆ Update to x.y.z** button appears in the top-right corner (otherwise the version number is shown
-there; click it to check by hand or switch off the check at start). The Updates window shows what is
-new; **Install** downloads the right file for how CAN Bench was installed:
+CAN Bench asks GitHub for the latest release when it starts. When there is a newer one, the
+**CAN Bench updates** window opens by itself, and a green **⬆ Update to x.y.z** button stays in the
+top-right corner. Otherwise that corner shows **ⓘ vX.Y.Z · Updates**: click it to check by hand or to
+switch off the check at start. The window shows what is new; **Install** downloads the right file for
+how CAN Bench was installed:
 
 | Installed with | What Install does |
 |---|---|
@@ -79,6 +80,12 @@ Settings are locked while the adapter is open; close it to change them.
 
 **Trace colours:** blue = sent, green = received, olive = sent and acknowledged by another node
 (echo), purple = adapter information, orange/red = warnings and bus errors.
+
+**The controls follow the adapter.** For an adapter with the CANable 2.5 firmware, the line under the
+adapter list names the board and its limits (e.g. *WeAct Studio v2 · CAN FD up to 5M baud*). Options the
+board does not have are hidden or greyed out: the 120 Ω termination switch (no current board can switch
+it by software), CAN FD on classic-only boards, data bitrates above the transceiver's limit. Adapters with
+other firmware show every option.
 
 - **Decoded frames.** With a [device profile](#device-page) loaded, frames are followed by
   `⇒ message n: signal=value …`. Turn this off with *Decode in trace* on the Device page.
@@ -164,9 +171,20 @@ the Auto test.
 2. **Firmware file:** click **Get latest from GitHub**, or **➕ Add file…** for a `.dfu`/`.bin`.
    *Get latest* downloads the `.dfu` files of the latest release of
    [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight/releases),
-   the firmware fork CAN Bench is tested with (based on ElmüSoft's CANable 2.5 firmware).
-   Files that match your adapter's board are marked ✔. Slcan = COM port, Candlelight = USB.
+   the CANable 2.5 firmware CAN Bench is developed and tested with.
+   **The right file is selected for you:** when the adapter runs a CANable 2.5 firmware, CAN Bench
+   reads its firmware type, board and processor as soon as you open this page (while the adapter is
+   not open on the CAN Terminal page), selects the matching file and says so above the list. The
+   adapter is remembered by its serial number, so it is still recognised after *Enter DFU mode*,
+   and the next time you use it. Files for the same board with the other firmware type are marked
+   *fits your adapter (other firmware type)*: Slcan = COM port, Candlelight = USB. Choosing a file
+   yourself always wins; a warning appears if it is not made for the detected board or processor.
+   An adapter that was already in DFU mode when CAN Bench first saw it (BOOT button) cannot be
+   recognised: pick the file for your board yourself.
 3. Click **⚡ Flash firmware**. The flash is erased, written and verified, then the adapter restarts.
+   If the selected file came from an older firmware release than the latest one on GitHub, CAN Bench
+   asks first: **Download … and flash** gets the new release and flashes the same file from it;
+   **Flash this file anyway** keeps the old one.
 
 The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be repeated.
 **Back up firmware** reads the current flash into a file first, if you want to be able to go back.
@@ -211,13 +229,14 @@ $p.ExitCode
 | Linux | `$XDG_DATA_HOME/CanBench` or `~/.local/share/CanBench` |
 
 It holds `Firmware/` (downloaded and added firmware files), `periodic.json` (the periodic list),
-`profile.txt` (the last device profile), `theme.txt` and `update-check.txt` (*off* when the check at start is switched off). The Device page layout is stored in the
+`profile.txt` (the last device profile), `theme.txt`, `update-check.txt` (*off* when the check at start is switched off) and `adapters.txt` (adapters seen on the Firmware page, to recognise them in DFU mode). The Device page layout is stored in the
 profile itself when you save it.
 
 ## Troubleshooting
 
 | Problem | Try |
 |---|---|
+| Linux: "permission denied" when opening | The udev rules are missing or old: install `60-can-bench.rules` (the Arch package does), delete an old `/etc/udev/rules.d/99-can-bench.rules`, run `sudo udevadm control --reload && sudo udevadm trigger`, replug the adapter. |
 | Adapter not listed | Click ⟳ Refresh. Windows: Candlelight needs the WinUSB driver. Linux: install the udev rules and replug. |
 | "Cannot claim the adapter" | Another program (or another CAN Bench window) has it open. On Linux, check nothing else uses `can0`. |
 | Frames are sent but never acknowledged (no olive echo) | No other node on the bus, wrong baudrate, missing 120 Ω termination, or the adapter is in Silent mode. |

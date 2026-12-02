@@ -75,7 +75,7 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
    **[Releases](https://github.com/clawntl/can-bench/releases)** page:
    Windows `…-setup.exe` (or the portable zip), Arch / CachyOS `…-x86_64.pkg.tar.zst`
    (`sudo pacman -U can-bench-*.pkg.tar.zst`), other Linux `…-linux-x64.tar.gz` plus the
-   [udev rules](packaging/linux/99-can-bench.rules), macOS `…-macos-*.zip` (right-click → Open the first time).
+   [udev rules](packaging/linux/60-can-bench.rules), macOS `…-macos-*.zip` (right-click → Open the first time).
 2. Plug in your CANable, pick the baudrate, click **▶ Open**.
 3. For your own protocol, write a [device profile](profiles/README.md) and load it on the **Device** page.
 

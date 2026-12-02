@@ -36,3 +36,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 
 [profile.release]
 opt-level = 3
+
+[build-dependencies]
+winresource = "0.1.34"

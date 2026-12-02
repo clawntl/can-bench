@@ -12,11 +12,11 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdapterRef {
     /// Candlelight channel: USB device id + interface number + channel index
-    Candle { id: nusb::DeviceId, interface: u8, channel: u8, label: String },
+    Candle { id: nusb::DeviceId, interface: u8, channel: u8, label: String, serial: String, product: String },
     /// Slcan COM port
-    Slcan { port: String, label: String },
+    Slcan { port: String, label: String, serial: String, product: String },
     /// STM32 bootloader in DFU mode
-    Bootloader { id: nusb::DeviceId, label: String },
+    Bootloader { id: nusb::DeviceId, label: String, serial: String },
     /// `--demo`: virtual adapter with simulated BLDC-Driver nodes (no hardware)
     Demo { label: String },
 }
@@ -25,6 +25,21 @@ pub enum AdapterRef {
 pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl AdapterRef {
+    /// The USB serial number (empty if unknown): see `fwmatch::adapter_key`.
+    pub fn serial(&self) -> &str {
+        match self {
+            AdapterRef::Candle { serial, .. } | AdapterRef::Slcan { serial, .. } | AdapterRef::Bootloader { serial, .. } => serial,
+            AdapterRef::Demo { .. } => "",
+        }
+    }
+    /// The board, from a CANable 2.5 firmware's USB product string ("Candlelight 2.5 - WeAct Studio v2").
+    /// None for other firmwares, the bootloader and the demo bus.
+    pub fn board(&self) -> Option<String> {
+        match self {
+            AdapterRef::Candle { product, .. } | AdapterRef::Slcan { product, .. } => crate::boards::from_product(product).map(|(_, b)| b),
+            _ => None,
+        }
+    }
     pub fn label(&self) -> &str {
         match self {
             AdapterRef::Candle { label, .. } | AdapterRef::Slcan { label, .. } | AdapterRef::Bootloader { label, .. } | AdapterRef::Demo { label } => label,
@@ -59,10 +74,11 @@ pub fn scan() -> Vec<AdapterRef> {
                     } else {
                         format!("{product} – {serial}")
                     };
-                    out.push(AdapterRef::Candle { id: d.id(), interface: intf, channel: ch, label });
+                    out.push(AdapterRef::Candle { id: d.id(), interface: intf, channel: ch, label, serial: serial.clone(), product: product.clone() });
                 }
             } else if vp == (dfu::VID, dfu::PID) {
-                out.push(AdapterRef::Bootloader { id: d.id(), label: format!("STM32 bootloader (DFU mode) – {}", d.serial_number().unwrap_or("")) });
+                let serial = d.serial_number().unwrap_or("").to_string();
+                out.push(AdapterRef::Bootloader { id: d.id(), label: format!("STM32 bootloader (DFU mode) – {serial}"), serial });
             }
         }
     }
@@ -80,7 +96,7 @@ pub fn scan() -> Vec<AdapterRef> {
                 } else {
                     format!("{} – {} (not a known CANable)", p.port_name, prod)
                 };
-                out.push(AdapterRef::Slcan { port: p.port_name.clone(), label });
+                out.push(AdapterRef::Slcan { port: p.port_name.clone(), label, serial: u.serial_number.clone().unwrap_or_default(), product: prod });
             }
         }
     }
@@ -93,7 +109,19 @@ fn open_usb(id: nusb::DeviceId) -> Result<nusb::Device, String> {
         .map_err(|e| e.to_string())?
         .find(|d| d.id() == id)
         .ok_or("The adapter is not connected anymore")?;
-    info.open().wait().map_err(|e| format!("Cannot open the USB device: {e}"))
+    info.open().wait().map_err(|e| format!("Cannot open the USB device: {e}.{}", linux_permission_hint(&e.to_string())))
+}
+
+/// What to do when Linux refuses access to a USB device (empty elsewhere and for other errors).
+pub fn linux_permission_hint(err: &str) -> &'static str {
+    let denied = err.contains("ermission denied") || err.contains("errno 13") || err.contains("EACCES");
+    if cfg!(target_os = "linux") && denied {
+        " Linux does not let you use this adapter yet: install CAN Bench's udev rules \
+         (60-can-bench.rules: the Arch package does this, otherwise copy it to /etc/udev/rules.d/), \
+         then unplug and replug the adapter. See the user guide, \"Drivers and permissions\"."
+    } else {
+        ""
+    }
 }
 
 // ===================================================================== terminal
@@ -226,7 +254,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
     }
     let desc = timing_desc(info.fclk, &n, d.as_ref());
     send(Ev::Info(desc.clone()));
-    if info.elmue() {
+    if info.extended() {
         for f in &cfg.filters {
             candle::add_filter(&intf, channel, f)?;
             send(Ev::Info(format!("Host filter: ID {:X}, mask {:X} ({} bit)", f.id, f.mask, if f.ext { 29 } else { 11 })));
@@ -242,8 +270,8 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
     } else if cfg.termination {
         send(Ev::Error("This board cannot switch the 120 Ω resistor by software.".into(), 1));
     }
-    if !info.elmue() {
-        return Err("This program needs the CANable 2.5 firmware (ElmüSoft). Update the adapter on the Firmware page.".into());
+    if !info.extended() {
+        return Err("This program needs the CANable 2.5 firmware. Update the adapter on the Firmware page.".into());
     }
     // firmware dates checked by HUD's open routine (ECU_Hacker 0x06002144)
     if info.sw_version <= candle::FW_MINIMUM {
@@ -260,7 +288,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
         flags |= f;
         Ok(())
     };
-    want(candle::F_ELMUE, "the ElmüSoft protocol")?;
+    want(candle::F_EXTENDED, "the extended CANable 2.5 protocol")?;
     if info.feature & candle::F_BLOBS != 0 {
         want(candle::F_BLOBS, "USB blobs")?;
     }
@@ -307,7 +335,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
                 }
                 Ok(Cmd::Raw(_)) => send(Ev::Error("Raw commands are only for Slcan adapters.".into(), 1)),
                 Ok(Cmd::Close) | Err(TryRecvError::Disconnected) => {
-                    let _ = candle::set_mode(&c.intf, channel, 0, candle::F_ELMUE);
+                    let _ = candle::set_mode(&c.intf, channel, 0, candle::F_EXTENDED);
                     return Ok(());
                 }
                 Err(TryRecvError::Empty) => break,
@@ -376,7 +404,7 @@ fn run_slcan(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result
     let mut other = Vec::new();
     let desc;
     let fd;
-    if info.elmue {
+    if info.extended {
         let mut modes = String::from("MDEF");
         modes.push(if cfg.auto_retransmit { 'A' } else { 'a' });
         if cfg.echo {
@@ -436,7 +464,7 @@ fn run_slcan(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result
 
     let mut marker: u8 = 0;
     let mut sent: Vec<Option<CanFrame>> = vec![None; 256];
-    let use_marker = info.elmue && cfg.echo;
+    let use_marker = info.extended && cfg.echo;
     let handle = |l: String, sent: &mut Vec<Option<CanFrame>>| {
         let t = l.trim_start_matches(['&', '$']);
         if t.is_empty() {
@@ -610,7 +638,7 @@ fn find_bootloader() -> Result<nusb::Device, String> {
         .map_err(|e| e.to_string())?
         .find(|d| d.vendor_id() == dfu::VID && d.product_id() == dfu::PID)
         .ok_or("No adapter in DFU mode was found. Click 'Enter DFU mode' first (or reconnect it with the BOOT jumper set).")?;
-    info.open().wait().map_err(|e| format!("Cannot open the bootloader: {e}"))
+    info.open().wait().map_err(|e| format!("Cannot open the bootloader: {e}.{}", linux_permission_hint(&e.to_string())))
 }
 
 fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -> Result<(), String> {
@@ -634,7 +662,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
                     log(l, 0);
                 }
                 board(format!("Slcan|{}|{}", info.board, info.mcu));
-                if info.elmue {
+                if info.extended {
                     let mut o = Vec::new();
                     if let Ok(b) = s.command("*Boot0:?", &mut o) {
                         log(format!("Pin BOOT0: {}", if b.trim_start_matches('+') == "1" { "enabled" } else { "disabled" }), 0);
@@ -665,7 +693,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
             AdapterRef::Slcan { port, .. } => {
                 let mut s = slcan::Slcan::open(&port)?;
                 let info = s.init()?;
-                if !info.elmue {
+                if !info.extended {
                     return Err("Identify needs the CANable 2.5 firmware.".into());
                 }
                 let mut o = Vec::new();
@@ -680,8 +708,8 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
                 AdapterRef::Slcan { port, .. } => {
                     let mut s = slcan::Slcan::open(&port)?;
                     let info = s.init()?;
-                    if !info.elmue {
-                        return Err("This feature needs the CANable 2.5 firmware from ElmüSoft.".into());
+                    if !info.extended {
+                        return Err("This feature needs the CANable 2.5 firmware. Update the adapter on the Firmware page.".into());
                     }
                     let mut o = Vec::new();
                     s.command("*Boot0:Off", &mut o)?;
@@ -704,7 +732,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
                 AdapterRef::Slcan { port, .. } => {
                     let mut s = slcan::Slcan::open(&port)?;
                     let info = s.init()?;
-                    if !info.elmue {
+                    if !info.extended {
                         return Err("The adapter has a legacy firmware. Enter DFU mode manually: reconnect it with the BOOT jumper set / BOOT button pressed.".into());
                     }
                     let mut o = Vec::new();
@@ -806,7 +834,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
     }
 }
 
-/// Firmware source: the CAN Bench fork of ElmüSoft's CANable 2.5 firmware, so firmware and app stay compatible.
+/// Firmware source: CAN Bench's own CANable 2.5 firmware repository, so firmware and app stay compatible.
 pub const FIRMWARE_REPO: &str = "clawntl/CANable-2.5-firmware-Slcan-and-Candlelight";
 
 fn github_json(url: &str) -> Result<serde_json::Value, String> {
@@ -828,31 +856,55 @@ fn dfu_links(items: &serde_json::Value, url_key: &str) -> Vec<(String, String)> 
         .map(|a| a.as_slice())
         .unwrap_or_default()
         .iter()
-        .filter_map(|v| Some((v["name"].as_str()?.to_string(), v[url_key].as_str()?.to_string())))
+        // GitHub replaces the spaces of uploaded file names with dots ("Candlelight2.5.-.WeActStudioV2.-.STM32G431.dfu"):
+        // save them with the names the firmware build gives them, which name board and processor
+        .filter_map(|v| Some((v["name"].as_str()?.replace(".-.", " - "), v[url_key].as_str()?.to_string())))
         .filter(|(n, _)| n.to_ascii_lowercase().ends_with(".dfu"))
         .collect()
 }
 
 /// The .dfu files of the fork's latest release; if it has none yet, the "Binary Files" folder of its main branch.
-fn latest_firmware(log: &dyn Fn(String, u8)) -> Result<Vec<(String, String)>, String> {
+/// (release tag, files). The tag is empty when the files come from the repository folder.
+fn latest_firmware(log: &dyn Fn(String, u8)) -> Result<(String, Vec<(String, String)>), String> {
     match github_json(&format!("https://api.github.com/repos/{FIRMWARE_REPO}/releases/latest")) {
         Ok(rel) => {
             let files = dfu_links(&rel["assets"], "browser_download_url");
             if !files.is_empty() {
-                log(format!("Latest release: {} ({})", rel["name"].as_str().unwrap_or(""), rel["tag_name"].as_str().unwrap_or("?")), 0);
-                return Ok(files);
+                let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
+                log(format!("Latest release: {} ({tag})", rel["name"].as_str().unwrap_or("")), 0);
+                return Ok((tag, files));
             }
         }
         Err(e) => log(format!("No firmware release found ({e}), using the repository's Binary Files folder."), 1),
     }
     let list = github_json(&format!("https://api.github.com/repos/{FIRMWARE_REPO}/contents/Binary%20Files"))?;
-    Ok(dfu_links(&list, "download_url"))
+    Ok((String::new(), dfu_links(&list, "download_url")))
+}
+
+/// Tag of the latest firmware release on GitHub (to tell whether downloaded files are outdated).
+pub fn latest_firmware_tag() -> Result<String, String> {
+    let rel = github_json(&format!("https://api.github.com/repos/{FIRMWARE_REPO}/releases/latest"))?;
+    rel["tag_name"].as_str().map(str::to_string).ok_or_else(|| "Unexpected answer from GitHub".into())
+}
+
+/// What the last download put into the firmware folder: `release.txt` holds the release tag on the
+/// first line and the downloaded file names after it.
+pub struct DownloadedRelease {
+    pub tag: String,
+    pub files: Vec<String>,
+}
+
+pub fn read_downloaded_release(dir: &std::path::Path) -> Option<DownloadedRelease> {
+    let text = std::fs::read_to_string(dir.join("release.txt")).ok()?;
+    let mut lines = text.lines();
+    let tag = lines.next()?.trim().to_string();
+    Some(DownloadedRelease { tag, files: lines.map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect() })
 }
 
 fn download_latest(dir: &PathBuf, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     log(format!("Asking GitHub for the latest CANable 2.5 firmware ({FIRMWARE_REPO})…"), 0);
-    let files = latest_firmware(log)?;
+    let (tag, files) = latest_firmware(log)?;
     if files.is_empty() {
         return Err("GitHub returned no DFU files.".into());
     }
@@ -871,6 +923,12 @@ fn download_latest(dir: &PathBuf, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, S
         dfufile::parse(&bytes).map_err(|e| format!("{name}: {e}"))?;
         std::fs::write(dir.join(name), &bytes).map_err(|e| e.to_string())?;
     }
+    let mut record = format!("{tag}\n");
+    for (name, _) in &files {
+        record.push_str(name);
+        record.push('\n');
+    }
+    let _ = std::fs::write(dir.join("release.txt"), record);
     prog(1.0, "Done".into());
     log(format!("{n} firmware files downloaded to {}", dir.display()), 0);
     Ok(())
@@ -883,7 +941,10 @@ mod net_tests {
     fn download_firmware_from_fork() {
         let dir = std::env::temp_dir().join("can-bench-fw-test");
         super::download_latest(&dir, &|s, _| println!("{s}"), &|_, _| {}).unwrap();
-        assert!(std::fs::read_dir(&dir).unwrap().count() >= 18);
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(names.len() >= 18);
+        // saved under the build's names (GitHub's dotted asset names would hide board and processor)
+        assert!(names.iter().any(|n| n == "Candlelight2.5 - WeActStudioV2 - STM32G431.dfu"), "{names:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
