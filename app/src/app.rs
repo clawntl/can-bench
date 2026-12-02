@@ -1435,7 +1435,8 @@ fn fw_banner(ui: &mut egui::Ui, text: &str, kind: Kind) {
     });
 }
 
-fn group(ui: &mut egui::Ui, title: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
+/// A titled card `width` wide and at least `min_height` high; returns the height its content needs.
+fn group(ui: &mut egui::Ui, title: &str, width: f32, min_height: f32, add: impl FnOnce(&mut egui::Ui)) -> f32 {
     egui::Frame::group(ui.style())
         .fill(th((246, 248, 252), (36, 40, 48)))
         .inner_margin(egui::Margin::same(8))
@@ -1444,8 +1445,13 @@ fn group(ui: &mut egui::Ui, title: &str, width: f32, add: impl FnOnce(&mut egui:
                 ui.set_width(width);
                 ui.label(RichText::new(title).strong().color(th((40, 70, 140), (130, 170, 240))));
                 add(ui);
-            });
-        });
+                let needed = ui.min_rect().height();
+                ui.add_space((min_height - needed).max(0.0));
+                needed
+            })
+            .inner
+        })
+        .inner
 }
 
 impl eframe::App for App {
@@ -1591,8 +1597,12 @@ impl App {
         let locked = self.link.is_some();
 
         egui::Panel::top("settings").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).fill(th((236, 240, 247), (30, 33, 40)))).show(ui, |ui| {
+            // the three cards are as high as the highest (measured in the frame before)
+            let h_id = egui::Id::unique("settings-cards-height");
+            let card_h = ctx.data(|d| d.get_temp::<f32>(h_id)).unwrap_or(0.0);
+            let mut needed = 0.0f32;
             ui.horizontal_top(|ui| {
-                group(ui, "Adapter", 380.0, |ui| {
+                needed = needed.max(group(ui, "Adapter", 380.0, card_h, |ui| {
                     ui.horizontal(|ui| {
                         ui.add_enabled_ui(!locked, |ui| {
                             let text = self.adapters.get(self.sel).map(|a| a.label().to_string()).unwrap_or_else(|| "No adapter found".into());
@@ -1647,8 +1657,8 @@ impl App {
                                 });
                         });
                     });
-                });
-                group(ui, "Bus speed  (baudrate · samplepoint)", 320.0, |ui| {
+                }));
+                needed = needed.max(group(ui, "Bus speed  (baudrate · samplepoint)", 320.0, card_h, |ui| {
                     ui.add_enabled_ui(!locked, |ui| {
                         egui::Grid::new("speed").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                             ui.label("Nominal");
@@ -1690,8 +1700,8 @@ impl App {
                             ui.end_row();
                         });
                     });
-                });
-                group(ui, "Options", 420.0, |ui| {
+                }));
+                needed = needed.max(group(ui, "Options", 420.0, card_h, |ui| {
                     ui.add_enabled_ui(!locked, |ui| {
                         egui::Grid::new("opts").num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
                             ui.checkbox(&mut self.auto_retx, "Auto retransmit").on_hover_text("Off = one-shot: a packet that is not acknowledged is sent only once");
@@ -1712,8 +1722,12 @@ impl App {
                                 .on_hover_text("Up to 8 'ID,mask' pairs. Only matching IDs are sent from the adapter to the PC. Empty = everything.");
                         });
                     });
-                });
+                }));
             });
+            if (needed - card_h).abs() > 0.5 {
+                ctx.data_mut(|d| d.insert_temp(h_id, needed));
+                ctx.request_repaint();
+            }
         });
 
         egui::Panel::top("send").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).fill(th((244, 246, 251), (34, 37, 45)))).show(ui, |ui| {

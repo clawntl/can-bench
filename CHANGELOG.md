@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- The Adapter, Bus speed and Options boxes on the CAN Terminal page are the same height.
+
 - Empty progress bars (firmware *Idle*, busload 0 %) no longer show a small filled stub.
 
 - **Flashing warns about old firmware.** When the downloaded firmware files are older than the latest
