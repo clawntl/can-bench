@@ -226,6 +226,7 @@ impl DevState {
                 self.pending.clear();
                 self.derived = asts;
                 self.load_err = None;
+                self.shared.lock().unwrap().fd_frames = p.bus.as_ref().is_some_and(|b| b.fd_frames());
                 self.profile = Some(Arc::new(p));
                 self.edit = None;
                 self.default_layout();
@@ -241,6 +242,7 @@ impl DevState {
 
     pub fn unload(&mut self) {
         self.profile = None;
+        self.shared.lock().unwrap().fd_frames = false;
         self.outputs.clear();
         self.pending.clear();
         self.load_err = None;
@@ -519,6 +521,7 @@ impl DevState {
         let mut errs = Vec::new();
         self.active_ids.clear();
         let Some(p) = self.profile.clone() else { return (jobs, errs) };
+        let fd = self.shared.lock().unwrap().fd_out();
         for (oi, o) in p.outputs.iter().enumerate() {
             if self.outputs[oi].nodes.is_empty() {
                 continue;
@@ -527,6 +530,7 @@ impl DevState {
             match p.encode_output(oi, &|n| vals.get(&n).cloned()) {
                 Ok(frames) => {
                     for frame in frames {
+                        let frame = crate::profile::as_fd(frame, fd);
                         self.active_ids.insert((frame.ext, frame.id));
                         jobs.push(Job { tag: OUTPUT_TAG + oi, frame, period: Duration::from_millis(o.period_ms) });
                     }
@@ -551,6 +555,7 @@ impl DevState {
     /// Outputs without any `stop` value send nothing.
     pub fn stop_frames(&self, only: Option<usize>) -> Vec<CanFrame> {
         let Some(p) = &self.profile else { return Vec::new() };
+        let fd = self.shared.lock().unwrap().fd_out();
         let mut out = Vec::new();
         for (oi, o) in p.outputs.iter().enumerate() {
             if self.outputs[oi].nodes.is_empty() || only.is_some_and(|x| x != oi) {
@@ -563,7 +568,7 @@ impl DevState {
             let stop: Vec<f64> = m.signals.iter().map(|s| s.stop.or(s.default).unwrap_or(0.0)).collect();
             let driven = &self.outputs[oi].nodes;
             if let Ok(f) = p.encode_output(oi, &|n| if driven.contains(&n) { Some(stop.clone()) } else { None }) {
-                out.extend(f);
+                out.extend(f.into_iter().map(|f| crate::profile::as_fd(f, fd)));
             }
         }
         out
@@ -678,6 +683,7 @@ impl App {
         let name = p.commands[ci].name.clone();
         match p.build_command(ci, n, &args) {
             Ok(f) => {
+                let f = crate::profile::as_fd(f, self.dev.shared.lock().unwrap().fd_out());
                 if !self.is_open {
                     self.dev_log(Kind::Err, "Open the adapter on the CAN Terminal page first.".into());
                     return;
@@ -780,6 +786,7 @@ impl App {
                         }
                     }
                 }
+                ScriptEv::FdFrames => self.sync_periodic(),
                 ScriptEv::Confirm(t, tx) => self.dev.confirm = Some(Confirm::Script(t, tx)),
                 ScriptEv::Done { passed, failed, outcome } => {
                     let Some(r) = self.dev.running.take() else { continue };

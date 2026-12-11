@@ -77,7 +77,14 @@ bitrate = 1000000
 sample_point = 87.5          # default 87.5
 data_bitrate = 2000000       # CAN FD only
 data_sample_point = 75.0     # default 75
+fd_frames = true             # default: true when data_bitrate is set
 ```
+
+With `fd_frames` on, the frames CAN Bench builds from the profile (commands, outputs, their stop
+values and everything a sequence sends) go out as CAN FD with bit-rate switch while the adapter is open
+in CAN FD mode; with the adapter open in classic mode they stay classic. The Device page has an
+**FD frames** switch for it, and a sequence can use `fd_frames(on)`. Received frames are decoded the
+same whether they are classic or FD.
 
 ## `[nodes]`
 
@@ -272,6 +279,8 @@ node), `NAN`, and one variable per `args` entry. Numbers in replies and values a
 | `m.avg / min / max / last(key, node)` | Statistics of a numeric signal (`()` if none) |
 | `m.seen(key, node, "NAME")` | Whether a value/flag name appeared in any frame |
 | `m.bus_errors()` · `bus_errors()` | Bus error reports (in the window / since start) |
+| `fd_frames()` · `fd_frames(on)` | Whether frames go out as CAN FD with bit-rate switch now (FD frames on and the adapter open in FD mode) / switches FD frames on or off |
+| `rx_format(message [, node])` | Format of the last frame of a message/variant received: `"classic"`, `"FD"`, `"FD+BRS"`, or `""` if none yet |
 | `drive(output, node, value)` | Sets the slider and ticks Send (value or array for multi-signal outputs) |
 | `release(output, node)` | Unticks Send for that node (sends its stop value once) |
 | `stop()` | Stops every output |

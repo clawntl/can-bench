@@ -867,6 +867,7 @@ impl App {
                 Ev::Opened { fd, desc } => {
                     self.is_open = true;
                     self.link_fd = fd;
+                    self.dev.shared.lock().unwrap().link_fd = fd;
                     self.link_desc = desc;
                     self.bus_state = ("Bus Active".into(), 0);
                     self.push(at, Kind::Note, "Adapter is open".into());
@@ -884,6 +885,7 @@ impl App {
         if closed {
             self.link = None;
             self.is_open = false;
+            self.dev.shared.lock().unwrap().link_fd = false;
             self.identify = false;
             self.busload = None;
             self.bus_state = ("Closed".into(), 0);

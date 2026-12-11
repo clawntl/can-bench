@@ -414,6 +414,33 @@ pub struct BusDef {
     pub data_bitrate: Option<u32>,
     #[serde(default = "default_dsp")]
     pub data_sample_point: f64,
+    /// Send the profile's frames as CAN FD with bit-rate switch while the adapter is open in
+    /// FD mode. Default: on when `data_bitrate` is set.
+    pub fd_frames: Option<bool>,
+}
+
+impl BusDef {
+    pub fn fd_frames(&self) -> bool {
+        self.fd_frames.unwrap_or(self.data_bitrate.is_some())
+    }
+}
+
+/// The frame as CAN FD with bit-rate switch when `on` (remote frames stay classic).
+pub fn as_fd(mut f: CanFrame, on: bool) -> CanFrame {
+    if on && !f.rtr {
+        f.fd = true;
+        f.brs = true;
+    }
+    f
+}
+
+/// "classic", "FD" or "FD+BRS".
+pub fn frame_format(f: &CanFrame) -> &'static str {
+    match (f.fd, f.brs) {
+        (false, _) => "classic",
+        (true, false) => "FD",
+        (true, true) => "FD+BRS",
+    }
 }
 
 fn default_sp() -> f64 {
@@ -1438,6 +1465,23 @@ mod tests {
 
     fn frame(id: u32, data: &[u8]) -> CanFrame {
         CanFrame { id, ext: false, rtr: false, fd: false, brs: false, esi: false, data: data.to_vec() }
+    }
+
+    #[test]
+    fn fd_frames() {
+        let bus = |t: &str| -> BusDef { toml::from_str(t).unwrap() };
+        assert!(!bus("bitrate = 1000000").fd_frames());
+        assert!(bus("bitrate = 1000000\ndata_bitrate = 5000000").fd_frames());
+        assert!(!bus("bitrate = 1000000\ndata_bitrate = 5000000\nfd_frames = false").fd_frames());
+        let f = as_fd(frame(0x10, &[1, 2]), true);
+        assert!(f.fd && f.brs && f.data == [1, 2]);
+        assert_eq!(frame_format(&f), "FD+BRS");
+        let f = as_fd(frame(0x10, &[1, 2]), false);
+        assert!(!f.fd && !f.brs);
+        assert_eq!(frame_format(&f), "classic");
+        let mut r = frame(0x10, &[]);
+        r.rtr = true;
+        assert!(!as_fd(r, true).fd);
     }
 
     #[test]
