@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.4 (2026-12-11)
+
 - **Fixed: Candlelight adapters stopped sending after the bus had no other node for a moment**
   (CAN cable unplugged, the other node off or rebooting). The adapter drops frames that get no ACK for
   500 ms, and CAN Bench kept waiting for their echoes, so it reported "Tx buffer is full" and sent
