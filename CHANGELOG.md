@@ -5,6 +5,10 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Fixed: `--profile` on the command line now uses the profile's bus settings.** With `--open` (or
+  `--sequence … --exit`) the adapter opened at the 500k default, so a 1 Mbit/s device such as
+  BLDC-Driver was never heard and every frame errored.
+
 ## v0.3.2 (2026-12-11)
 
 - **Fixed: flag chips, badges and online tags no longer break up when a row runs out of room.**
