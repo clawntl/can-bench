@@ -136,7 +136,8 @@ card and a log. Typical pieces:
   and windows such as *Settings…*. Buttons that need it ask before acting.
 - **Plots** — scrolling plots of chosen signals, one colour per card.
 - **Log** — command replies, test results, state changes the profile marks with `log_changes`, and
-  nodes going offline/online.
+  nodes going offline/online. **Copy log** copies every line to the clipboard; right-click a line for
+  **Copy line** (the whole line, also when it is cut off with "…").
 - **Bus** — frame counters, bus errors, nodes heard, the running sequence, and a warning when another
   node sends the same ID as your output (two controllers fighting).
 
