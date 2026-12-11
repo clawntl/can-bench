@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.5 (2026-12-11)
+
 - **CAN FD frames from device profiles.** With the adapter open in CAN FD mode, commands, outputs and
   sequence frames can go out as CAN FD with bit-rate switch: `fd_frames` in the profile's `[bus]` (on by
   default when it sets `data_bitrate`), the **FD frames** switch on the Device page, or `fd_frames(on)`
