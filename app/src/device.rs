@@ -207,12 +207,21 @@ pub struct OpenConfig {
 
 pub enum Cmd {
     Send(CanFrame),
+    /// Frames sent in order, as fast as the adapter takes them, and not shown one by one in the
+    /// trace (tag `BULK_TAG`): scripts' `send_bytes`.
+    SendBulk(Vec<CanFrame>),
     /// Replace the periodic transmit list (empty = stop all).
     SetPeriodic(Vec<Job>),
     Identify(bool),
     Raw(String),
     Close,
 }
+
+/// Tag of `Cmd::SendBulk` frames in `Ev::Tx`: counted, not traced.
+pub const BULK_TAG: usize = usize::MAX;
+
+/// Frames waiting for the adapter (its Tx queue full) beyond this are dropped with an error.
+const MAX_QUEUED: usize = 20_000;
 
 #[derive(Debug)]
 pub enum Ev {
@@ -381,6 +390,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
         loop {
             match crx.try_recv() {
                 Ok(Cmd::Send(f)) => out.push((f, None)),
+                Ok(Cmd::SendBulk(v)) => out.extend(v.into_iter().map(|f| (f, Some(BULK_TAG)))),
                 Ok(Cmd::SetPeriodic(jobs)) => sched.set(jobs, Instant::now()),
                 Ok(Cmd::Identify(on)) => {
                     // needs capability flag 0x20 (ECU_Hacker 0x06002148)
@@ -406,24 +416,33 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
                 send(Ev::Info(format!("{n} sent packet(s) were never acknowledged and the adapter dropped them (no ACK for 500 ms); sending goes on.")));
             }
         }
-        for (f, tag) in out.drain(..) {
-            // free Tx slots = 64 - (tx marker - last echoed marker), wrap at 255 (ECU_Hacker 0x0600214e)
+        if out.len() > MAX_QUEUED {
+            let n = out.len() - MAX_QUEUED;
+            out.truncate(MAX_QUEUED);
+            send(Ev::Error(format!("{} – {n} frame(s) dropped", candle::feedback_text(b'7')), 2));
+        }
+        let mut sent_now = 0;
+        for (f, tag) in out.iter() {
+            // free Tx slots = 64 - (tx marker - last echoed marker), wrap at 255 (ECU_Hacker 0x0600214e).
+            // None free: the rest waits for echoes (sent on a later turn, in order).
             let m = if cfg.echo {
-                let Some(m) = slots.next(Instant::now()) else {
-                    send(Ev::Error(candle::feedback_text(b'7'), 2));
-                    continue;
-                };
-                sent[m as usize] = Some(f.clone());
+                let Some(m) = slots.next(Instant::now()) else { break };
+                sent[m as usize] = if *tag == Some(BULK_TAG) { None } else { Some(f.clone()) };
                 m
             } else {
                 0
             };
+            sent_now += 1;
+            let (f, tag) = (f.clone(), *tag);
             match c.write(&candle::tx_bytes(&f, m)) {
                 Ok(()) => send(Ev::Tx(f, tag)),
                 Err(e) => send(Ev::Error(e, 2)),
             }
         }
-        let wait = sched.next_in(Instant::now()).map_or(Duration::from_millis(10), |d| d.clamp(Duration::from_millis(1), Duration::from_millis(10)));
+        out.drain(..sent_now);
+        // frames waiting: poll briefly, the echoes free slots
+        let max_wait = if out.is_empty() { Duration::from_millis(10) } else { Duration::from_millis(1) };
+        let wait = sched.next_in(Instant::now()).map_or(max_wait, |d| d.clamp(Duration::from_millis(1), max_wait));
         match c.poll(wait) {
             Ok(Some(buf)) => {
                 errors = 0;
@@ -569,6 +588,7 @@ fn run_slcan(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result
         loop {
             match crx.try_recv() {
                 Ok(Cmd::Send(f)) => out.push((f, None)),
+                Ok(Cmd::SendBulk(v)) => out.extend(v.into_iter().map(|f| (f, Some(BULK_TAG)))),
                 Ok(Cmd::SetPeriodic(jobs)) => sched.set(jobs, Instant::now()),
                 Ok(Cmd::Identify(on)) => {
                     let _ = s.send_raw(if on { "MI\r" } else { "Mi\r" });
@@ -588,7 +608,7 @@ fn run_slcan(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result
         for (f, tag) in out.drain(..) {
             let m = if use_marker {
                 marker = if marker == 255 { 1 } else { marker + 1 };
-                sent[marker as usize] = Some(f.clone());
+                sent[marker as usize] = if tag == Some(BULK_TAG) { None } else { Some(f.clone()) };
                 Some(marker)
             } else {
                 None
@@ -622,6 +642,7 @@ fn run_demo(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result<
         loop {
             match crx.try_recv() {
                 Ok(Cmd::Send(f)) => out.push((f, None)),
+                Ok(Cmd::SendBulk(v)) => out.extend(v.into_iter().map(|f| (f, Some(BULK_TAG)))),
                 Ok(Cmd::SetPeriodic(jobs)) => sched.set(jobs, Instant::now()),
                 Ok(Cmd::Identify(_)) => {}
                 Ok(Cmd::Raw(_)) => send(Ev::Error("Raw commands are only for Slcan adapters.".into(), 1)),

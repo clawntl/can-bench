@@ -220,6 +220,10 @@ pub struct App {
     start_seq: Option<(String, Option<i64>)>,
     /// --exit: print the sequence's log and quit when it ends (exit code 1 on failure)
     exit_after_seq: Option<usize>,
+    /// `--file PATH` (with --sequence): what that sequence's `pick_file` returns; taken by the first run
+    pub(crate) seq_file: Option<String>,
+    /// `--yes` (with --sequence): that sequence's `confirm` answers OK; taken by the first run
+    pub(crate) seq_yes: bool,
     shot_requested: bool,
     shot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -367,6 +371,8 @@ impl App {
             auto: None,
             start_seq: None,
             exit_after_seq: None,
+            seq_file: None,
+            seq_yes: false,
             shot_requested: false,
             shot_done: Default::default(),
         };
@@ -406,6 +412,8 @@ impl App {
             app.dev.popups.push((t, n, opener));
         }
         if let Some(name) = arg("--sequence") {
+            app.seq_file = arg("--file");
+            app.seq_yes = args.iter().any(|a| a == "--yes");
             app.start_seq = Some((name, arg("--node").and_then(|n| n.parse().ok())));
             if args.iter().any(|a| a == "--exit") {
                 app.exit_after_seq = Some(0);
@@ -831,6 +839,7 @@ impl App {
                     let text = if self.dev.decode_trace && !dec.is_empty() { format!("{}    ⇒ {dec}", f.display()) } else { f.display() };
                     self.push(at, Kind::Rx, text);
                 }
+                Ev::Tx(_, Some(device::BULK_TAG)) => self.tx_count += 1, // a script's send_bytes: not traced
                 Ev::Tx(f, tag) => {
                     self.tx_count += 1;
                     match tag {

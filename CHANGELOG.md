@@ -5,6 +5,15 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Files and bulk data in sequences.** New script functions `pick_file`, `read_file`, `crc32` and
+  `send_bytes` let a sequence send a file over the bus, for example a firmware image to a bootloader.
+  `--file PATH` and `--yes` run such a sequence from the command line without questions.
+- **Fixed: frames were dropped when the adapter's send queue was full.** Candlelight adapters now keep
+  the frames waiting and send them as soon as there is room.
+- The bundled BLDC-Driver profile is now the current one (protocol 11, firmware 1.12): **Update
+  firmware…** updates a board over CAN or CAN FD through its CAN bootloader, and the Info sequence shows
+  the board ID and bootloader version.
+
 ## v0.3.7 (2026-12-11)
 
 - **Copy from the Device page log.** **Copy log** (next to Clear log) copies every line with its time

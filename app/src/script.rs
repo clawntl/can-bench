@@ -5,7 +5,7 @@
 use crate::can::CanFrame;
 use crate::device::Cmd;
 use crate::profile::{Decoded, Profile};
-use rhai::{Array, Dynamic, Engine, EvalAltResult, FnPtr, Map, NativeCallContext, Scope};
+use rhai::{Array, Blob, Dynamic, Engine, EvalAltResult, FnPtr, Map, NativeCallContext, Scope};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -37,6 +37,8 @@ pub enum ScriptEv {
     /// the FD frames switch changed (periodic outputs are rebuilt)
     FdFrames,
     Confirm(String, Sender<bool>),
+    /// a file dialog: title, extensions (empty = any); answers the path, None if cancelled
+    PickFile(String, Vec<String>, Sender<Option<String>>),
     Done { passed: u32, failed: u32, outcome: Outcome },
 }
 
@@ -180,6 +182,10 @@ pub struct Ctx {
     pub node: i64,
     pub card_nodes: Vec<i64>,
     pub args: Vec<(String, f64)>,
+    /// `--file PATH` on the command line: what `pick_file` returns without asking
+    pub file_arg: Option<String>,
+    /// `--yes` on the command line: `confirm` answers OK without asking
+    pub auto_yes: bool,
 }
 
 impl Ctx {
@@ -209,6 +215,31 @@ impl Ctx {
     fn send_frame(&self, f: CanFrame) -> R<()> {
         let fd = self.shared.lock().unwrap().fd_out();
         self.link.send(Cmd::Send(crate::profile::as_fd(f, fd))).map_err(|_| "the adapter was closed".into())
+    }
+
+    fn pick_file(&self, title: &str, exts: Vec<String>) -> R<String> {
+        if let Some(p) = &self.file_arg {
+            self.log(LogKind::Info, format!("{title}: {p} (--file)"));
+            return Ok(p.clone());
+        }
+        let (tx, rx) = channel();
+        self.emit(ScriptEv::PickFile(title.to_string(), exts, tx));
+        loop {
+            if let Ok(v) = rx.try_recv() {
+                return Ok(v.unwrap_or_default());
+            }
+            self.sleep(20.0)?;
+        }
+    }
+
+    /// Sends data as a stream of frames on one ID, in the current format (FD frames on: CAN FD
+    /// with bit-rate switch, up to 64 bytes each). Returns the number of frames.
+    fn send_bytes(&self, id: i64, data: &[u8]) -> R<i64> {
+        let fd = self.shared.lock().unwrap().fd_out();
+        let frames: Vec<CanFrame> = chunks(data, fd).into_iter().map(|c| crate::profile::as_fd(raw_frame(id, c.to_vec()), fd)).collect();
+        let n = frames.len() as i64;
+        self.link.send(Cmd::SendBulk(frames)).map_err(|_| "the adapter was closed")?;
+        Ok(n)
     }
 
     fn command_index(&self, name: &str) -> R<usize> {
@@ -546,6 +577,10 @@ fn build_engine(c: Rc<Ctx>, passed: Arc<AtomicU32>, failed: Arc<AtomicU32>) -> E
     e.register_fn("abort", |t: Dynamic| -> R<()> { Err(format!("ABORT: {t}").into()) });
     let cc = c.clone();
     e.register_fn("confirm", move |t: Dynamic| -> R<bool> {
+        if cc.auto_yes {
+            cc.log(LogKind::Prompt, format!("{t}  → OK (--yes)"));
+            return Ok(true);
+        }
         let (tx, rx) = channel();
         cc.emit(ScriptEv::Confirm(t.to_string(), tx));
         loop {
@@ -555,6 +590,21 @@ fn build_engine(c: Rc<Ctx>, passed: Arc<AtomicU32>, failed: Arc<AtomicU32>) -> E
             cc.sleep(20.0)?;
         }
     });
+    // ---- files and data
+    let cc = c.clone();
+    e.register_fn("pick_file", move |title: &str| -> R<String> { cc.pick_file(title, Vec::new()) });
+    let cc = c.clone();
+    e.register_fn("pick_file", move |title: &str, exts: Array| -> R<String> {
+        cc.pick_file(title, exts.iter().map(|x| x.to_string().trim_start_matches('.').to_string()).collect())
+    });
+    e.register_fn("read_file", |path: &str| -> R<Blob> { std::fs::read(path).map_err(|e| format!("read_file(\"{path}\"): {e}").into()) });
+    e.register_fn("crc32", |b: Blob| -> i64 { crc32(&b) as i64 });
+    e.register_fn("crc32", |b: Blob, start: i64, len: i64| -> R<i64> { Ok(crc32(slice(&b, start, len)?) as i64) });
+    let cc = c.clone();
+    e.register_fn("send_bytes", move |id: i64, b: Blob| -> R<i64> { cc.send_bytes(id, &b) });
+    let cc = c.clone();
+    e.register_fn("send_bytes", move |id: i64, b: Blob, start: i64, len: i64| -> R<i64> { cc.send_bytes(id, slice(&b, start, len)?) });
+
     let cc = c.clone();
     e.register_fn("set_node", move |n: Dynamic| -> R<()> {
         cc.emit(ScriptEv::SetCardNode(node_of(&n)?));
@@ -576,6 +626,40 @@ fn build_engine(c: Rc<Ctx>, passed: Arc<AtomicU32>, failed: Arc<AtomicU32>) -> E
 
 #[derive(Clone)]
 pub struct Running(Arc<Mutex<Window>>, Instant, Arc<Mutex<Shared>>);
+
+/// CRC-32 (IEEE 802.3, as zlib and most file formats).
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = (c >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(c & 1));
+        }
+    }
+    !c
+}
+
+fn slice(b: &[u8], start: i64, len: i64) -> R<&[u8]> {
+    if start < 0 || len < 0 || (start + len) as usize > b.len() {
+        return Err(format!("bytes {start}..{} are outside the data (length {})", start + len, b.len()).into());
+    }
+    Ok(&b[start as usize..(start + len) as usize])
+}
+
+/// Splits data into frame payloads: 8 bytes per classic frame; for CAN FD the largest valid FD
+/// length that fits (64, 48, 32, 24, 20, 16, 12, then 8 or less), so the receiver gets exactly
+/// these bytes, no padding.
+pub fn chunks(data: &[u8], fd: bool) -> Vec<&[u8]> {
+    const FD: [usize; 7] = [64, 48, 32, 24, 20, 16, 12];
+    let mut out = Vec::new();
+    let mut rest = data;
+    while !rest.is_empty() {
+        let n = if fd { FD.iter().copied().find(|&l| l <= rest.len()).unwrap_or(rest.len().min(8)) } else { rest.len().min(8) };
+        out.push(&rest[..n]);
+        rest = &rest[n..];
+    }
+    out
+}
 
 fn raw_frame(id: i64, data: Vec<u8>) -> CanFrame {
     let id = id.clamp(0, 0x1FFF_FFFF) as u32;
@@ -606,5 +690,30 @@ mod tests {
     fn syntax_check() {
         assert!(super::check("let x = 1; if x > 0 { log(\"ok\") }").is_ok());
         assert!(super::check("let x = ;").is_err());
+    }
+}
+
+#[cfg(test)]
+mod data_tests {
+    use super::*;
+
+    #[test]
+    fn crc32_matches_zlib() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn chunks_use_valid_lengths_without_padding() {
+        let data: Vec<u8> = (0..=255u8).cycle().take(2048 + 10).collect();
+        let classic = chunks(&data, false);
+        assert!(classic.iter().all(|c| c.len() <= 8));
+        assert_eq!(classic.len(), (2058 + 7) / 8);
+        let fd = chunks(&data, true);
+        let valid = [1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
+        assert!(fd.iter().all(|c| valid.contains(&c.len())));
+        assert_eq!(fd.len(), 32 + 2); // 32 x 64, then 8 + 2
+        assert_eq!(fd.concat(), data);
+        assert_eq!(chunks(&data[..13], true).iter().map(|c| c.len()).collect::<Vec<_>>(), vec![12, 1]);
     }
 }

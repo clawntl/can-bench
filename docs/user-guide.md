@@ -208,6 +208,8 @@ The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be
 | `--open` | Open the selected adapter at start |
 | `--sequence NAME [--node N]` | Run a sequence as soon as the adapter is open (node: default the first card's) |
 | `--exit` | With `--sequence`: print the results and quit; exit code 0 = all checks passed, 1 = failed or aborted. Handy for a test station: `can-bench --profile p.toml --open --sequence "Auto test" --node 1 --exit` |
+| `--file PATH` | With `--sequence`: the file a sequence's `pick_file` would ask for (for example the firmware image of **Update firmware**) |
+| `--yes` | With `--sequence`: answer OK to every question the sequence asks (`confirm`) |
 | `--device`, `--firmware`, `--periodic` | Start on the Device page / Firmware page / with the periodic list open |
 | `--dark` | Dark colours for this run |
 | `--no-update-check` | Do not ask GitHub for a new CAN Bench version at start |
