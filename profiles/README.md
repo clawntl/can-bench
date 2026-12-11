@@ -287,7 +287,11 @@ node), `NAN`, and one variable per `args` entry. Numbers in replies and values a
 | `slider(output, node)` | Current slider value |
 | `check(name, ok [, detail])` | Logs `PASS`/`FAIL`, counts it, returns `ok` |
 | `log` · `info` · `warn` · `error` · `prompt(text)` | Log lines (prompt = highlighted instruction) |
-| `confirm(text)` | Asks the user OK/Cancel; returns true/false |
+| `confirm(text)` | Asks the user OK/Cancel; returns true/false (always true with `--yes`) |
+| `pick_file(title [, ["bin", …]])` | Asks for a file to open; returns its path, `""` if cancelled (`--file PATH` answers it without asking) |
+| `read_file(path)` | The file's bytes as a blob (`b.len()`, `b[i]`) |
+| `crc32(blob [, start, len])` | CRC-32 (IEEE, as zlib) of the blob or a part of it |
+| `send_bytes(id, blob [, start, len])` | Sends the bytes as a stream of frames on `id`: 8 bytes per frame, or with FD frames on, CAN FD frames of the largest length that fits (64, 48, … 12, then ≤ 8; nothing is padded). Returns the number of frames without waiting for them to go out; frames sent after it go out after them |
 | `abort(text)` | Ends the sequence as failed |
 | `set_node(n)` | Changes the node of the card the sequence was started from (follow a renamed board) |
 | `fmt(x, decimals)` · `abs` · `min` · `max` · `is_none(x)` · `is_nan(x)` | Helpers |

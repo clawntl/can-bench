@@ -1547,6 +1547,17 @@ mod tests {
         let d = p.decode(&frame(0x101, &[0x28, 0x26, 0, 0x41, 0x30, 0, 0])); // 11.0
         assert_eq!(p.describe(&d[0]), "param_pole_pairs n1: status=OK value=11");
 
+        // protocol 11: CAN bootloader heartbeat and replies, block end command
+        let d = p.decode(&frame(0x101, &[0x03, 4, 0, 0, 0]));
+        assert!(p.describe(&d[0]).contains("state=BOOTLOADER"), "{}", p.describe(&d[0]));
+        let d = p.decode(&frame(0x102, &[0x50, 1, 1, 2, 1, 1, 12, 0]));
+        assert!(p.describe(&d[0]).starts_with("bl_status n2: version=1 state=RECEIVING board_id=2 app_valid=yes"), "{}", p.describe(&d[0]));
+        let d = p.decode(&frame(0x101, &[0x53, 7, 4]));
+        assert_eq!(p.describe(&d[0]), "bl_block_end n1: block=7 status=ERR_CRC");
+        let ci = p.commands.iter().position(|c| c.name == "BL block end").unwrap();
+        let f = p.build_command(ci, 2, &[3.0, 0xDEADBEEFu32 as f64, 2048.0]).unwrap();
+        assert_eq!((f.id, &f.data[..]), (0x022, &[0x53, 3, 0xDE, 0xAD, 0xBE, 0xEF, 0x08, 0x00][..]));
+
         // cards, layout and sequences are all there
         assert!(p.cards.iter().any(|c| c.title == "Left motor" && c.node == Some(1)));
         assert!(p.cards.iter().any(|c| c.title == "Settings" && c.popup));

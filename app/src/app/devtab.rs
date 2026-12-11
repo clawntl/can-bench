@@ -728,6 +728,9 @@ impl App {
             node: n,
             card_nodes: self.dev.card_node_list(),
             args,
+            // --file / --yes belong to the --sequence run (the first one), not to later clicks
+            file_arg: self.seq_file.take(),
+            auto_yes: std::mem::take(&mut self.seq_yes),
         };
         self.dev_log(Kind::Note, format!("==== {} (node {n}) ====", seq.name));
         self.dev.running = Some(Running { name: seq.name.clone(), abort, rx, stop_after: seq.stop_after, card });
@@ -788,6 +791,13 @@ impl App {
                 }
                 ScriptEv::FdFrames => self.sync_periodic(),
                 ScriptEv::Confirm(t, tx) => self.dev.confirm = Some(Confirm::Script(t, tx)),
+                ScriptEv::PickFile(title, exts, tx) => {
+                    let mut d = rfd::FileDialog::new().set_title(&title);
+                    if !exts.is_empty() {
+                        d = d.add_filter(&exts.join(", "), &exts);
+                    }
+                    let _ = tx.send(d.pick_file().map(|p| p.display().to_string()));
+                }
                 ScriptEv::Done { passed, failed, outcome } => {
                     let Some(r) = self.dev.running.take() else { continue };
                     let summary = if passed + failed > 0 { format!(": {passed} passed, {failed} failed") } else { String::new() };
