@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.3 (2026-12-11)
+
 - **Fixed: `--profile` on the command line now uses the profile's bus settings.** With `--open` (or
   `--sequence … --exit`) the adapter opened at the 500k default, so a 1 Mbit/s device such as
   BLDC-Driver was never heard and every frame errored.
