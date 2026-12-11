@@ -5,6 +5,10 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Fixed: flag chips, badges and online tags no longer break up when a row runs out of room.**
+  A `flags` widget with many flags squeezed its last chip into a narrow column, one letter per
+  line; a chip that doesn't fit now moves to the next line whole.
+
 ## v0.3.1 (2026-12-02)
 
 - **Slcan: sending no longer fails after a short delay** of the computer ("Write failed: The semaphore timeout
