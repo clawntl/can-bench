@@ -34,6 +34,8 @@ pub enum ScriptEv {
     /// stop every output (with stop frames)
     StopAll,
     SetCardNode(i64),
+    /// the FD frames switch changed (periodic outputs are rebuilt)
+    FdFrames,
     Confirm(String, Sender<bool>),
     Done { passed: u32, failed: u32, outcome: Outcome },
 }
@@ -89,11 +91,22 @@ pub struct Shared {
     pub bus_errors: u64,
     /// slider values, (output, node) -> values
     pub outputs: HashMap<(usize, i64), Vec<f64>>,
+    /// the Device page's "FD frames" switch
+    pub fd_frames: bool,
+    /// the adapter is open in CAN FD mode
+    pub link_fd: bool,
+    /// (message or variant name, node) -> format of the last frame received
+    pub formats: HashMap<(String, Option<i64>), &'static str>,
     windows: Vec<Arc<Mutex<Window>>>,
     waiters: Vec<Arc<Mutex<Waiter>>>,
 }
 
 impl Shared {
+    /// Profile and script frames go out as CAN FD with bit-rate switch.
+    pub fn fd_out(&self) -> bool {
+        self.fd_frames && self.link_fd
+    }
+
     /// Called by the window thread for every decoded frame.
     pub fn feed(&mut self, f: &CanFrame, decoded: &[Decoded], p: &Profile, rx: bool, at: Instant) {
         for d in decoded {
@@ -101,6 +114,11 @@ impl Shared {
             let mut names = vec![m.name.clone()];
             if let Some(v) = d.variant {
                 names.push(m.variants[v].name.clone());
+            }
+            if rx {
+                for nm in &names {
+                    self.formats.insert((nm.clone(), d.node), crate::profile::frame_format(f));
+                }
             }
             for w in &self.windows {
                 let mut w = w.lock().unwrap();
@@ -189,7 +207,8 @@ impl Ctx {
     }
 
     fn send_frame(&self, f: CanFrame) -> R<()> {
-        self.link.send(Cmd::Send(f)).map_err(|_| "the adapter was closed".into())
+        let fd = self.shared.lock().unwrap().fd_out();
+        self.link.send(Cmd::Send(crate::profile::as_fd(f, fd))).map_err(|_| "the adapter was closed".into())
     }
 
     fn command_index(&self, name: &str) -> R<usize> {
@@ -252,6 +271,12 @@ impl Ctx {
         }
         m.insert("_frame".into(), f.display().into());
         m
+    }
+
+    /// Format of the last `msg` received from `node` (or without a node), "" if none yet.
+    fn rx_format(&self, msg: &str, node: i64) -> String {
+        let s = self.shared.lock().unwrap();
+        s.formats.get(&(msg.to_string(), Some(node))).or_else(|| s.formats.get(&(msg.to_string(), None))).map(|x| x.to_string()).unwrap_or_default()
     }
 
     fn latest(&self, key: &str, node: Option<i64>) -> Option<Latest> {
@@ -413,6 +438,17 @@ fn build_engine(c: Rc<Ctx>, passed: Arc<AtomicU32>, failed: Arc<AtomicU32>) -> E
     });
     let cc = c.clone();
     e.register_fn("bus_errors", move || -> i64 { cc.shared.lock().unwrap().bus_errors as i64 });
+    let cc = c.clone();
+    e.register_fn("fd_frames", move || -> bool { cc.shared.lock().unwrap().fd_out() });
+    let cc = c.clone();
+    e.register_fn("fd_frames", move |on: bool| {
+        cc.shared.lock().unwrap().fd_frames = on;
+        cc.emit(ScriptEv::FdFrames);
+    });
+    let cc = c.clone();
+    e.register_fn("rx_format", move |msg: &str| -> String { cc.rx_format(msg, cc.node) });
+    let cc = c.clone();
+    e.register_fn("rx_format", move |msg: &str, node: i64| -> String { cc.rx_format(msg, node) });
 
     // ---- measuring
     let cc = c.clone();

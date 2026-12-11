@@ -118,6 +118,9 @@ The Device page is built from a **device profile** — a `.toml` file describing
 the page itself (see the [profile reference](../profiles/README.md)). Load one with **📂 Load…**;
 CAN Bench remembers it. **⟳ Reload** re-reads the file after you edit it. **Apply** next to the bus
 settings copies the profile's bitrate to the CAN Terminal page (while the adapter is closed).
+**FD frames** sends the profile's commands, outputs and sequence frames as CAN FD with bit-rate switch
+while the adapter is open in CAN FD mode (it is orange when the adapter is open in classic mode, where
+they stay classic). It starts as the profile's `fd_frames` says.
 
 The page is a set of **cards** in columns. What a card shows depends on the profile — the BLDC-Driver
 example has one card per motor (node chosen in the card's title), a "Both" card with STOP, a plot

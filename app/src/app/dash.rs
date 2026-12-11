@@ -32,6 +32,7 @@ enum Act {
     StopOutput(usize),
     Output(usize, i64, Option<Vec<f64>>, Option<bool>),
     ApplyBus,
+    FdFrames(bool),
     SaveLayout,
 }
 
@@ -187,6 +188,22 @@ impl App {
                     ui.label(RichText::new(txt).small().color(if matches { C_TIME() } else { C_WARN() }));
                     if !matches && ui.add_enabled(self.link.is_none(), egui::Button::new("Apply")).on_hover_text("Use the profile's bus settings (adapter must be closed)").clicked() {
                         acts.push(Act::ApplyBus);
+                    }
+                }
+                if self.dev.profile.is_some() {
+                    let (mut on, link_fd) = {
+                        let s = self.dev.shared.lock().unwrap();
+                        (s.fd_frames, s.link_fd)
+                    };
+                    let classic = on && self.is_open && !link_fd;
+                    let text = if classic { RichText::new("FD frames").color(C_WARN()) } else { RichText::new("FD frames") };
+                    let hint = if classic {
+                        "The adapter is open in classic CAN mode, so frames go out as classic CAN. Open it with CAN FD ticked to send FD."
+                    } else {
+                        "Send commands, outputs and script frames as CAN FD with bit-rate switch (when the adapter is open in CAN FD mode)"
+                    };
+                    if ui.checkbox(&mut on, text).on_hover_text(hint).changed() {
+                        acts.push(Act::FdFrames(on));
                     }
                 }
                 let (txt, col) = if self.is_open { ("● adapter open", C_RX()) } else { ("● adapter closed – open it on the CAN Terminal page", C_WARN()) };
@@ -1225,6 +1242,10 @@ impl App {
                 Act::Abort => self.abort_sequence(),
                 Act::StopOutput(oi) => self.stop_outputs(Some(oi)),
                 Act::Output(oi, n, v, d) => self.set_output(oi, n, v, d),
+                Act::FdFrames(on) => {
+                    self.dev.shared.lock().unwrap().fd_frames = on;
+                    self.sync_periodic();
+                }
                 Act::ApplyBus => {
                     if let Some(b) = self.dev.profile.as_ref().and_then(|p| p.bus.clone()) {
                         self.apply_bus(&b);

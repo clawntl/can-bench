@@ -414,6 +414,33 @@ pub struct BusDef {
     pub data_bitrate: Option<u32>,
     #[serde(default = "default_dsp")]
     pub data_sample_point: f64,
+    /// Send the profile's frames as CAN FD with bit-rate switch while the adapter is open in
+    /// FD mode. Default: on when `data_bitrate` is set.
+    pub fd_frames: Option<bool>,
+}
+
+impl BusDef {
+    pub fn fd_frames(&self) -> bool {
+        self.fd_frames.unwrap_or(self.data_bitrate.is_some())
+    }
+}
+
+/// The frame as CAN FD with bit-rate switch when `on` (remote frames stay classic).
+pub fn as_fd(mut f: CanFrame, on: bool) -> CanFrame {
+    if on && !f.rtr {
+        f.fd = true;
+        f.brs = true;
+    }
+    f
+}
+
+/// "classic", "FD" or "FD+BRS".
+pub fn frame_format(f: &CanFrame) -> &'static str {
+    match (f.fd, f.brs) {
+        (false, _) => "classic",
+        (true, false) => "FD",
+        (true, true) => "FD+BRS",
+    }
 }
 
 fn default_sp() -> f64 {
@@ -1441,6 +1468,23 @@ mod tests {
     }
 
     #[test]
+    fn fd_frames() {
+        let bus = |t: &str| -> BusDef { toml::from_str(t).unwrap() };
+        assert!(!bus("bitrate = 1000000").fd_frames());
+        assert!(bus("bitrate = 1000000\ndata_bitrate = 5000000").fd_frames());
+        assert!(!bus("bitrate = 1000000\ndata_bitrate = 5000000\nfd_frames = false").fd_frames());
+        let f = as_fd(frame(0x10, &[1, 2]), true);
+        assert!(f.fd && f.brs && f.data == [1, 2]);
+        assert_eq!(frame_format(&f), "FD+BRS");
+        let f = as_fd(frame(0x10, &[1, 2]), false);
+        assert!(!f.fd && !f.brs);
+        assert_eq!(frame_format(&f), "classic");
+        let mut r = frame(0x10, &[]);
+        r.rtr = true;
+        assert!(!as_fd(r, true).fd);
+    }
+
+    #[test]
     fn expressions() {
         let e = Expr::parse("0x010 + (n - 1) / 2").unwrap();
         assert_eq!((e.eval(1).unwrap(), e.eval(2).unwrap(), e.eval(3).unwrap()), (0x10, 0x10, 0x11));
@@ -1458,11 +1502,11 @@ mod tests {
         let d = p.decode(&frame(0x102, &[0x03, 2, 0x04, 0x5D, 0xCC, 0x05, 0xDC]));
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].node, Some(2));
-        assert_eq!(p.describe(&d[0]), "status n2: state=RUNNING flags=INVERTED supply=24.01 V input_current=1.50 A");
+        assert_eq!(p.describe(&d[0]), "status n2: state=RUNNING flags=INVERTED battery=– supply=24.01 V input_current=1.50 A");
 
         // 5-byte heartbeat (no current sensor): the missing field is skipped, not shown as 0
         let d = p.decode(&frame(0x101, &[0x03, 3, 0x08, 0x5D, 0xCC]));
-        assert_eq!(d[0].values.len(), 3);
+        assert_eq!(d[0].values.len(), 4); // state, flags, battery, supply
         assert!(d[0].values[0].alarm && d[0].values[1].alarm);
 
         // velocity -12.5 rad/s
