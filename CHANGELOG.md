@@ -9,6 +9,8 @@ turns that heading into the new version, and the section becomes the release not
   sequence frames can go out as CAN FD with bit-rate switch: `fd_frames` in the profile's `[bus]` (on by
   default when it sets `data_bitrate`), the **FD frames** switch on the Device page, or `fd_frames(on)`
   in a sequence. Sequences can read the format a device answers in with `rx_format(message, node)`.
+- The bundled BLDC-Driver profile is now the current one (protocol 9, firmware 1.9): battery, anti-cogging
+  and settings, and CAN FD at 1 / 5 Mbit/s.
 
 ## v0.3.4 (2026-12-11)
 

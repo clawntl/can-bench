@@ -1502,11 +1502,11 @@ mod tests {
         let d = p.decode(&frame(0x102, &[0x03, 2, 0x04, 0x5D, 0xCC, 0x05, 0xDC]));
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].node, Some(2));
-        assert_eq!(p.describe(&d[0]), "status n2: state=RUNNING flags=INVERTED supply=24.01 V input_current=1.50 A");
+        assert_eq!(p.describe(&d[0]), "status n2: state=RUNNING flags=INVERTED battery=– supply=24.01 V input_current=1.50 A");
 
         // 5-byte heartbeat (no current sensor): the missing field is skipped, not shown as 0
         let d = p.decode(&frame(0x101, &[0x03, 3, 0x08, 0x5D, 0xCC]));
-        assert_eq!(d[0].values.len(), 3);
+        assert_eq!(d[0].values.len(), 4); // state, flags, battery, supply
         assert!(d[0].values[0].alarm && d[0].values[1].alarm);
 
         // velocity -12.5 rad/s
