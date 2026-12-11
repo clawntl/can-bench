@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.7 (2026-12-11)
+
 - **Copy from the Device page log.** **Copy log** (next to Clear log) copies every line with its time
   to the clipboard; right-click a line for **Copy line**, which copies the whole line even when it is
   cut off with "…".
