@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.8 (2026-12-11)
+
 - **Files and bulk data in sequences.** New script functions `pick_file`, `read_file`, `crc32` and
   `send_bytes` let a sequence send a file over the bus, for example a firmware image to a bootloader.
   `--file PATH` and `--yes` run such a sequence from the command line without questions.
