@@ -5,6 +5,12 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Fixed: Candlelight adapters stopped sending after the bus had no other node for a moment**
+  (CAN cable unplugged, the other node off or rebooting). The adapter drops frames that get no ACK for
+  500 ms, and CAN Bench kept waiting for their echoes, so it reported "Tx buffer is full" and sent
+  nothing more until the adapter was closed and opened again. Frames not echoed within 600 ms now count
+  as dropped, and the log says so.
+
 ## v0.3.3 (2026-12-11)
 
 - **Fixed: `--profile` on the command line now uses the profile's bus settings.** With `--open` (or
