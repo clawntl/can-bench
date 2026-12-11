@@ -70,12 +70,22 @@ fn text_on(bg: Color32) -> Color32 {
 }
 
 fn badge(ui: &mut egui::Ui, text: &str, bg: Color32) -> egui::Response {
-    egui::Frame::new()
-        .fill(bg)
-        .corner_radius(4.0)
-        .inner_margin(egui::Margin::symmetric(8, 2))
-        .show(ui, |ui| ui.label(RichText::new(text).color(text_on(bg)).strong()))
-        .response
+    chip(ui, RichText::new(text).color(text_on(bg)).strong(), bg)
+}
+
+/// A rounded tag: `text` on `bg`, never broken over lines. It is one widget of a fixed size,
+/// so in a wrapping row (`horizontal_wrapped`) a chip that doesn't fit goes to the next line
+/// whole. (A `Frame` with a label inside would instead start on the current line and wrap its
+/// text into the space left, a letter per line.)
+fn chip(ui: &mut egui::Ui, text: RichText, bg: Color32) -> egui::Response {
+    let margin = egui::vec2(8.0, 2.0);
+    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + 2.0 * margin, egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect_filled(rect, 4.0, bg);
+        ui.painter().galley(rect.min + margin, galley, ui.visuals().text_color());
+    }
+    resp
 }
 
 impl App {
@@ -523,7 +533,7 @@ impl App {
                         if on {
                             badge(ui, &name, bg);
                         } else {
-                            egui::Frame::new().fill(bg).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| ui.label(RichText::new(&name).color(C_TIME())));
+                            chip(ui, RichText::new(&name).color(C_TIME()), bg);
                         }
                     }
                 });
