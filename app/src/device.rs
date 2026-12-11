@@ -24,6 +24,59 @@ pub enum AdapterRef {
 /// Set by `--demo`: adds the virtual demo adapter to the adapter list.
 pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// A Candlelight adapter cancels a frame that gets no ACK for 500 ms and clears its whole Tx buffer
+/// ("Tx Timeout", e.g. with the CAN cable unplugged); those frames are never echoed. After this long
+/// without an echo, frames still counted as in flight are taken as dropped.
+const TX_DROPPED_AFTER: Duration = Duration::from_millis(600);
+
+/// Candlelight Tx bookkeeping with echo markers: at most `candle::TX_QUEUE` frames in flight
+/// (sent, not yet echoed).
+struct TxSlots {
+    marker: u8,
+    echoed: u8,
+    /// last echo, or the last send into an empty queue
+    progress: Instant,
+}
+
+impl TxSlots {
+    fn new(now: Instant) -> Self {
+        TxSlots { marker: 0, echoed: 0, progress: now }
+    }
+
+    fn in_flight(&self) -> i32 {
+        candle::TX_QUEUE - candle::free_tx_slots(self.marker, self.echoed)
+    }
+
+    /// Frames given up on: in flight with no echo for `TX_DROPPED_AFTER`. They are forgotten (and
+    /// the count returned) so sending goes on, instead of "Tx buffer full" until the adapter is reopened.
+    fn reclaim(&mut self, now: Instant) -> i32 {
+        let n = self.in_flight();
+        if n > 0 && now.duration_since(self.progress) >= TX_DROPPED_AFTER {
+            self.echoed = self.marker;
+            self.progress = now;
+            return n;
+        }
+        0
+    }
+
+    /// The marker for the next frame, or None while all slots are in flight.
+    fn next(&mut self, now: Instant) -> Option<u8> {
+        if candle::free_tx_slots(self.marker, self.echoed) == 0 {
+            return None;
+        }
+        if self.in_flight() == 0 {
+            self.progress = now;
+        }
+        self.marker = if self.marker == 255 { 1 } else { self.marker + 1 };
+        Some(self.marker)
+    }
+
+    fn echo(&mut self, mk: u8, now: Instant) {
+        self.echoed = mk;
+        self.progress = now;
+    }
+}
+
 impl AdapterRef {
     /// The USB serial number (empty if unknown): see `fwmatch::adapter_key`.
     pub fn serial(&self) -> &str {
@@ -319,8 +372,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
     let mut c = candle::Candle::open(intf, channel)?;
     send(Ev::Opened { fd: d.is_some(), desc });
 
-    let mut marker: u8 = 0;
-    let mut echoed: u8 = 0;
+    let mut slots = TxSlots::new(Instant::now());
     let mut sent: Vec<Option<CanFrame>> = vec![None; 256];
     let mut errors = 0;
     let mut sched = Scheduler::default();
@@ -347,16 +399,22 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
             }
         }
         out.extend(sched.due(Instant::now()));
+        if cfg.echo {
+            let n = slots.reclaim(Instant::now());
+            if n > 0 {
+                sent.iter_mut().for_each(|s| *s = None);
+                send(Ev::Info(format!("{n} sent packet(s) were never acknowledged and the adapter dropped them (no ACK for 500 ms); sending goes on.")));
+            }
+        }
         for (f, tag) in out.drain(..) {
             // free Tx slots = 64 - (tx marker - last echoed marker), wrap at 255 (ECU_Hacker 0x0600214e)
-            if cfg.echo && candle::free_tx_slots(marker, echoed) == 0 {
-                send(Ev::Error(candle::feedback_text(b'7'), 2));
-                continue;
-            }
             let m = if cfg.echo {
-                marker = if marker == 255 { 1 } else { marker + 1 };
-                sent[marker as usize] = Some(f.clone());
-                marker
+                let Some(m) = slots.next(Instant::now()) else {
+                    send(Ev::Error(candle::feedback_text(b'7'), 2));
+                    continue;
+                };
+                sent[m as usize] = Some(f.clone());
+                m
             } else {
                 0
             };
@@ -373,7 +431,7 @@ fn run_candle(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Resul
                     match m {
                         candle::InMsg::Rx(f) => send(Ev::Rx(f)),
                         candle::InMsg::Echo(mk) => {
-                            echoed = mk;
+                            slots.echo(mk, Instant::now());
                             if let Some(f) = sent[mk as usize].take() {
                                 send(Ev::Echo(f));
                             }
@@ -951,5 +1009,52 @@ mod net_tests {
         // saved under the build's names (GitHub's dotted asset names would hide board and processor)
         assert!(names.iter().any(|n| n == "Candlelight2.5 - WeActStudioV2 - STM32G431.dfu"), "{names:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tx_tests {
+    #[test]
+    fn tx_slots_reclaim_frames_the_adapter_dropped() {
+        use super::{TxSlots, TX_DROPPED_AFTER};
+        let t0 = std::time::Instant::now();
+        let mut s = TxSlots::new(t0);
+        // cable unplugged: 64 frames go out, none is echoed, the queue is full
+        for _ in 0..crate::candle::TX_QUEUE {
+            assert!(s.next(t0).is_some());
+        }
+        assert_eq!(s.next(t0), None);
+        assert_eq!(s.reclaim(t0 + TX_DROPPED_AFTER / 2), 0, "too early");
+        // the adapter has cleared its Tx buffer by now (500 ms): sending goes on
+        let later = t0 + TX_DROPPED_AFTER;
+        assert_eq!(s.reclaim(later), 64);
+        assert!(s.next(later).is_some());
+        assert_eq!(s.in_flight(), 1);
+    }
+
+    #[test]
+    fn tx_slots_keep_frames_that_are_being_echoed() {
+        use super::{TxSlots, TX_DROPPED_AFTER};
+        let t0 = std::time::Instant::now();
+        let mut s = TxSlots::new(t0);
+        // an idle adapter, then a frame long after the last echo: not "stale"
+        let t1 = t0 + TX_DROPPED_AFTER * 10;
+        let m = s.next(t1).unwrap();
+        assert_eq!(s.reclaim(t1 + TX_DROPPED_AFTER / 2), 0);
+        // echoes keep coming: nothing is reclaimed although frames stay in flight
+        let mut t = t1;
+        for _ in 0..20 {
+            t += TX_DROPPED_AFTER / 2;
+            s.next(t).unwrap();
+            s.echo(m, t);
+            assert_eq!(s.reclaim(t + TX_DROPPED_AFTER / 2), 0);
+        }
+        // markers wrap at 255 and skip 0
+        let mut s = TxSlots::new(t0);
+        for _ in 0..300 {
+            let m = s.next(t0).unwrap();
+            assert_ne!(m, 0);
+            s.echo(m, t0);
+        }
     }
 }
