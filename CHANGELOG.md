@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.2 (2026-12-11)
+
 - **Fixed: flag chips, badges and online tags no longer break up when a row runs out of room.**
   A `flags` widget with many flags squeezed its last chip into a narrow column, one letter per
   line; a chip that doesn't fit now moves to the next line whole.

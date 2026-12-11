@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "can-bench"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "canable25",
  "chrono",
