@@ -68,7 +68,8 @@ A message whose `id` uses `n` exists once per node; a received frame tells CAN B
 ## `[bus]`
 
 The bus settings your devices use. The Device page shows them and offers **Apply** (copies them to
-the CAN Terminal page while the adapter is closed).
+the CAN Terminal page while the adapter is closed). A profile given on the command line (`--profile`) has them
+applied at start, so `--open` opens the adapter at the profile's bitrate.
 
 ```toml
 [bus]

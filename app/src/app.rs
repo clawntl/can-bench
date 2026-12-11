@@ -385,6 +385,11 @@ impl App {
         let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
         if let Some(p) = arg("--profile") {
             app.dev.load(PathBuf::from(p));
+            // The adapter isn't open yet, so use the profile's bus settings
+            // (otherwise `--open` would open at the 500k default).
+            if let Some(b) = app.dev.profile.as_ref().and_then(|p| p.bus.clone()) {
+                app.apply_bus(&b);
+            }
         }
         if let Some(ms) = arg("--shot-delay").and_then(|v| v.parse().ok()) {
             app.shot_delay = Duration::from_millis(ms);
