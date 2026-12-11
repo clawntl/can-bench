@@ -828,6 +828,10 @@ impl App {
             if ui.small_button("Clear log").clicked() {
                 self.dev.log.clear();
             }
+            if ui.small_button("Copy log").on_hover_text("Copy every line (with its time) to the clipboard. Right-click a line to copy just that one.").clicked() {
+                let all: String = self.dev.log.iter().map(|l| format!("{}  {}\n", l.t, l.text)).collect();
+                ui.ctx().copy_text(all);
+            }
             ui.label(RichText::new(format!("{} lines", self.dev.log.len())).small().color(C_TIME()));
         });
         egui::Frame::new().fill(th((250, 251, 253), (22, 24, 29))).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
@@ -842,10 +846,15 @@ impl App {
                             t = t.strong();
                         }
                         // one line per entry (fixed row height); long ones end in … with the full text on hover
-                        let r = ui.add(egui::Label::new(t).truncate());
-                        if r.hovered() && l.text.len() > 40 {
-                            r.on_hover_text(&l.text);
-                        }
+                        let r = ui.add(egui::Label::new(t).truncate().sense(egui::Sense::click()));
+                        let r = if r.hovered() && l.text.len() > 40 { r.on_hover_text(&l.text) } else { r };
+                        // the full line, also when it's cut off with …
+                        r.context_menu(|ui| {
+                            if ui.button("Copy line").clicked() {
+                                ui.ctx().copy_text(format!("{}  {}", l.t, l.text));
+                                ui.close();
+                            }
+                        });
                     });
                 }
             });
