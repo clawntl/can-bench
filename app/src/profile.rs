@@ -1541,6 +1541,12 @@ mod tests {
         let d = p.decode(&frame(0x101, &[0x27, 2, b'D', b'r', b'i', b'v', 0, 0]));
         assert_eq!(p.describe(&d[0]), "model_2 n1: chars=Driv");
 
+        // protocol 10: motor identification status, motor parameters
+        let d = p.decode(&frame(0x101, &[0x2A, 0, 0, 5, 100]));
+        assert_eq!(p.describe(&d[0]), "motor_id n1: op=STATUS status=OK step=DONE progress=100");
+        let d = p.decode(&frame(0x101, &[0x28, 0x26, 0, 0x41, 0x30, 0, 0])); // 11.0
+        assert_eq!(p.describe(&d[0]), "param_pole_pairs n1: status=OK value=11");
+
         // cards, layout and sequences are all there
         assert!(p.cards.iter().any(|c| c.title == "Left motor" && c.node == Some(1)));
         assert!(p.cards.iter().any(|c| c.title == "Settings" && c.popup));
