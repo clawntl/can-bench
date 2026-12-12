@@ -5,6 +5,8 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+## v0.3.9 (2026-12-12)
+
 - **Tidier settings windows.** Command and sequence arguments can have a label, a unit, a number of
   decimals, a scale (enter mH, send H) and a drop-down of `choices`, and can start from the device's
   current value (`from`). New widgets: `grid` (aligned columns), `inputs` (an argument row without its
