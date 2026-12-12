@@ -216,7 +216,7 @@ The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be
 | `--open` | Open the selected adapter at start |
 | `--sequence NAME [--node N]` | Run a sequence once the adapter is open and the node has been heard (up to 3 s), so the script sees its status (node: default the first card's) |
 | `--command NAME [--node N]` | Send one command the same way; with `--exit` it prints the reply and the exit code says whether it was accepted (0) or refused / not answered (1) |
-| `--arg NAME=VALUE` | With `--sequence` / `--command`, repeatable: sets that argument (a number, or a drop-down's text: `--arg battery_type=Li-Ion`). An unknown name or a value out of range stops with exit code 2 |
+| `--arg NAME=VALUE` | With `--sequence` / `--command`, repeatable: sets that argument (a number, or a drop-down's text: `--arg battery_type=Li-Ion`). An unknown name or a value out of range stops with exit code 2, and so does an adapter that is not open 5 s after the start |
 | `--exit` | With `--sequence` / `--command`: print the results and quit; exit code 0 = all checks passed, 1 = failed or aborted. Handy for a test station: `can-bench --profile p.toml --open --sequence "Auto test" --node 1 --exit` |
 | `--file PATH` | With `--sequence`: the file a sequence's `pick_file` would ask for (for example the firmware image of **Update firmware**) |
 | `--yes` | With `--sequence`: answer OK to every question the sequence asks (`confirm`) |

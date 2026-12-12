@@ -16,7 +16,8 @@ turns that heading into the new version, and the section becomes the release not
   with a progress bar. New sequences: **Settings report** (everything stored, in words, plus one line
   for scripts) and **Both motors test**.
 - **Command line:** `--arg NAME=VALUE` sets a sequence's arguments, `--command NAME` sends a single
-  command, and `--sequence` / `--command` wait until the node has been heard before starting.
+  command, and `--sequence` / `--command` wait until the node has been heard before starting. With
+  `--exit`, a run whose adapter does not open quits after 5 s with exit code 2 instead of waiting.
 - **Fixed:** sequences started with `--sequence` saw no status yet, so ones that check the state
   first (Anti-cogging calibration) refused with "start FOC first".
 - **Fixed:** the BLDC-Driver profile showed "firmware: press Info" even after Info for models with

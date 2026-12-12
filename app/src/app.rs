@@ -1568,6 +1568,14 @@ impl eframe::App for App {
 
         if self.is_open && self.start_seq.is_some() {
             self.start_run(&ctx);
+        } else if self.start_seq.is_some() && self.exit_after_seq.is_some() {
+            // --exit (scripted): don't wait for ever on an adapter that didn't open
+            if self.started.elapsed() > Duration::from_secs(5) {
+                self.start_seq = None;
+                self.cli_fail("--exit: the CAN adapter is not open (not connected, the wrong one selected on the CAN Terminal page, or open in another program)");
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
         }
         if self.auto.is_some() {
             self.autopilot();
