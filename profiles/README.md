@@ -220,12 +220,35 @@ help = "Velocity telemetry period in ms."
 | `name` | required | Button text |
 | `id`, `ext` | required, `false` | Where to send. May use `n` |
 | `data` | required | Hex bytes and placeholders: `{arg:type}` inserts an argument as any signal type, `{n}` / `{n:type}` the node number (default type `u8`) |
-| `args` | `[]` | `{ name, default, min, max }` — an input box per argument |
+| `args` | `[]` | An input per argument, see [Arguments](#arguments) |
 | `reply_id`, `reply` | none | ID and hex prefix of a good answer. The decoded answer is logged |
 | `nack` | none | Hex prefix of a refusal, logged in red |
 | `timeout_ms` | `500` | After this long without an answer: "no reply" |
 | `confirm` | `false` | Ask before sending |
 | `help` | none | Tooltip |
+
+### Arguments
+
+Commands and sequences take the same argument tables:
+
+```toml
+args = [
+  { name = "mh", label = "L", unit = "mH", scale = 0.001, decimals = 3, default = 0.24, min = 0, max = 100,
+    from = "param_phase_inductance.value" },
+  { name = "battery_type", label = "type", default = 0, choices = { 0 = "LiPo", 1 = "LiHV", 2 = "Li-Ion" } },
+]
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | The `{name:type}` placeholder in `data`, the script variable of a sequence, `--arg name=…` on the command line |
+| `default`, `min`, `max` | `0`, none, none | Start value and range |
+| `label` | `name` | Text shown before the input |
+| `unit` | none | Shown after the number (`2.00 A`) |
+| `decimals` | from the values | Digits shown |
+| `scale` | `1` | A **command** sends value × `scale`, so the input can be in friendly units (mH, ms) while the frame carries H or s. Sequences get the value as shown |
+| `choices` | none | `{ value = "text", … }`: a drop-down instead of a number box. On the command line the text works too (`--arg battery_type=Li-Ion`) |
+| `from` | none | A signal key (`variant.signal`) whose latest value for the card's node fills the input whenever it arrives or changes, so the input starts from what the device has. What you type stays until the value changes again. Use a signal in the same units as the input |
 
 ## `[[sequence]]` — scripts
 
@@ -233,7 +256,8 @@ A sequence is a script in [Rhai](https://rhai.rs/book/) (a small language that r
 JavaScript/Rust) that runs in its own thread: send commands and wait for replies, drive outputs,
 measure what arrives, ask the user, and report `PASS`/`FAIL` checks. Start one from a
 [`button`](#widgets), the built-in Sequences card, or the command line
-(`--sequence "Auto test" --node 2 --exit` prints the results and exits with 0 = all passed).
+(`--sequence "Auto test" --node 2 --exit` prints the results and exits with 0 = all passed;
+`--arg name=value` sets its arguments).
 
 ```toml
 [[sequence]]
@@ -291,6 +315,7 @@ node), `NAN`, and one variable per `args` entry. Numbers in replies and values a
 | `pick_file(title [, ["bin", …]])` | Asks for a file to open; returns its path, `""` if cancelled (`--file PATH` answers it without asking) |
 | `read_file(path)` | The file's bytes as a blob (`b.len()`, `b[i]`) |
 | `crc32(blob [, start, len])` | CRC-32 (IEEE, as zlib) of the blob or a part of it |
+| `progress(done, total [, text])` | Shows a progress bar (in the page header and in `progress` widgets for the node) until the sequence ends |
 | `send_bytes(id, blob [, start, len])` | Sends the bytes as a stream of frames on `id`: 8 bytes per frame, or with FD frames on, CAN FD frames of the largest length that fits (64, 48, … 12, then ≤ 8; nothing is padded). Returns the number of frames without waiting for them to go out; frames sent after it go out after them |
 | `abort(text)` | Ends the sequence as failed |
 | `set_node(n)` | Changes the node of the card the sequence was started from (follow a renamed board) |
@@ -327,6 +352,7 @@ widgets = [ … ]
 | `node_select` | `false` | Node spinner in the title bar |
 | `color` | none | Accent colour (`"#rrggbb"`, `"#rgb"` or green/red/orange/yellow/blue/purple/gray); also the card's line colour in plots |
 | `popup` | `false` | Not on the page; a window opened by a `button` with `open`, for the opener card's node |
+| `on_open` | none | Popup cards: a sequence run when the window opens (for example one that reads the settings it shows). Skipped while another sequence runs |
 
 The built-in cards can be used in `[layout]` by these names: `@nodes`, `@signals`, `@plot` (ticked
 signals), `@outputs`, `@commands`, `@sequences`, `@log`, `@bus`.
@@ -337,7 +363,7 @@ Every widget is a table with a `type`. In a card, `n` is the card's node.
 
 | `type` | Keys | Shows |
 |---|---|---|
-| `text` | `text`, `large`, `small`, `color`, `stale_ms`, `stale_text` | Text with [placeholders](#text-placeholders). With `stale_ms`, shows `stale_text` when a value is missing or older |
+| `text` | `text`, `large`, `small`, `strong`, `color`, `stale_ms`, `stale_text` | Text with [placeholders](#text-placeholders). With `stale_ms`, shows `stale_text` when a value is missing or older |
 | `value` | `signal`, `label`, `large`, `stale_ms` | One value (red when in alarm) |
 | `badge` | `signal`, `label`, `colors = { RUNNING = "green", … }`, `stale_ms` | A value as a coloured tag |
 | `flags` | `signal`, `stale_ms` | Every flag of a flags signal as a chip: set = blue, set alarm = red |
@@ -351,6 +377,9 @@ Every widget is a table with a `type`. In a card, `n` is the card's node.
 | `log` | `height` | The event log |
 | `bus` | | Rx/Tx counts, bus errors, nodes heard, the running sequence, "another node also sends …" warnings |
 | `row` | `widgets = [..]` | Widgets side by side (wrapping) |
+| `grid` | `rows = [[..], [..]]`, `striped` | Widgets in aligned columns, one inner list per row (a settings table: name, value now, `inputs`, a button) |
+| `inputs` | one of `command`, `sequence`; `labels` (default true) | That command's or sequence's [argument](#arguments) inputs without its button. Pair it with a `button` with `inputs = false`; both share the values |
+| `progress` | | A progress bar while a sequence started for the card's node calls `progress()`; nothing otherwise |
 | `separator` | | A line |
 | `nodes` `signals` `outputs` `commands` `sequences` `plot_ticked` | | The built-in cards' contents inside your own card |
 

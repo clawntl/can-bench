@@ -217,7 +217,8 @@ pub struct App {
     started: Instant,
     shot_delay: Duration,
     auto: Option<devtab::Auto>,
-    start_seq: Option<(String, Option<i64>)>,
+    /// `--sequence NAME` / `--command NAME`: run it once the adapter is open
+    start_seq: Option<StartRun>,
     /// --exit: print the sequence's log and quit when it ends (exit code 1 on failure)
     exit_after_seq: Option<usize>,
     /// `--file PATH` (with --sequence): what that sequence's `pick_file` returns; taken by the first run
@@ -411,10 +412,15 @@ impl App {
             let n = opener.as_ref().map(|o| app.dev.card_node(o)).unwrap_or(app.dev.sel_node);
             app.dev.popups.push((t, n, opener));
         }
-        if let Some(name) = arg("--sequence") {
+        let run = arg("--sequence").map(|n| (n, false)).or_else(|| arg("--command").map(|n| (n, true)));
+        if let Some((name, command)) = run {
             app.seq_file = arg("--file");
             app.seq_yes = args.iter().any(|a| a == "--yes");
-            app.start_seq = Some((name, arg("--node").and_then(|n| n.parse().ok())));
+            let run_args = args.windows(2).filter(|w| w[0] == "--arg").map(|w| match w[1].split_once('=') {
+                Some((k, v)) => (k.trim().to_string(), v.to_string()),
+                None => (w[1].clone(), String::new()),
+            });
+            app.start_seq = Some(StartRun { name, command, node: arg("--node").and_then(|n| n.parse().ok()), args: run_args.collect(), since: None });
             if args.iter().any(|a| a == "--exit") {
                 app.exit_after_seq = Some(0);
             }
@@ -1561,17 +1567,7 @@ impl eframe::App for App {
         }
 
         if self.is_open && self.start_seq.is_some() {
-            let (name, node) = self.start_seq.take().unwrap();
-            match self.dev.profile.as_ref().and_then(|p| p.sequences.iter().position(|s| s.name == name)) {
-                Some(si) => {
-                    let n = node.or_else(|| self.dev.card_node_list().first().copied()).unwrap_or(self.dev.sel_node);
-                    if self.exit_after_seq.is_some() {
-                        self.exit_after_seq = Some(self.dev.log.len());
-                    }
-                    self.run_sequence(si, n, None);
-                }
-                None => self.note(Kind::Err, &format!("--sequence: the profile has no sequence called \"{name}\"")),
-            }
+            self.start_run(&ctx);
         }
         if self.auto.is_some() {
             self.autopilot();
@@ -2291,5 +2287,84 @@ impl App {
                 });
             });
         });
+    }
+}
+
+/// `--sequence NAME` or `--command NAME` from the command line, with its `--arg`s.
+struct StartRun {
+    name: String,
+    command: bool,
+    node: Option<i64>,
+    args: Vec<(String, String)>,
+    /// when the adapter was first seen open (the wait for the node starts there)
+    since: Option<Instant>,
+}
+
+impl App {
+    /// Starts the `--sequence` / `--command` run once the node has been heard (its status is then
+    /// known to the script), or after 3 s without it.
+    fn start_run(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.dev.profile.clone() else {
+            self.start_seq = None;
+            return self.cli_fail("--sequence / --command: load a profile with --profile");
+        };
+        let r = self.start_seq.as_mut().unwrap();
+        let since = *r.since.get_or_insert_with(Instant::now);
+        let n = r.node.or_else(|| self.dev.card_node_list().first().copied()).unwrap_or(self.dev.sel_node);
+        let heard = self.dev.heard.get(&n).is_some_and(|t| t.elapsed() < Duration::from_millis(1000));
+        if p.nodes.is_some() && !heard && since.elapsed() < Duration::from_secs(3) {
+            ctx.request_repaint_after(Duration::from_millis(20));
+            return;
+        }
+        let r = self.start_seq.take().unwrap();
+        let what = if r.command { "command" } else { "sequence" };
+        let arg_defs = if r.command { p.commands.iter().find(|c| c.name == r.name).map(|c| &c.args) } else { p.sequences.iter().find(|s| s.name == r.name).map(|s| &s.args) };
+        let Some(defs) = arg_defs else {
+            return self.cli_fail(&format!("--{what}: the profile has no {what} called \"{}\"", r.name));
+        };
+        let mut vals: Vec<f64> = defs.iter().map(|a| a.default).collect();
+        for (k, v) in &r.args {
+            let Some(i) = defs.iter().position(|a| &a.name == k) else {
+                let names: Vec<&str> = defs.iter().map(|a| a.name.as_str()).collect();
+                return self.cli_fail(&format!("--arg {k}: {what} \"{}\" has no argument called {k} (it has: {})", r.name, if names.is_empty() { "none".to_string() } else { names.join(", ") }));
+            };
+            match defs[i].parse_value(v) {
+                Ok(x) => vals[i] = x,
+                Err(e) => return self.cli_fail(&format!("--arg {e}")),
+            }
+        }
+        if self.exit_after_seq.is_some() {
+            self.exit_after_seq = Some(self.dev.log.len());
+        }
+        if r.command {
+            let ci = p.commands.iter().position(|c| c.name == r.name).unwrap();
+            let name = r.name.replace('\\', "\\\\").replace('"', "\\\"");
+            let list = vals.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
+            let script = if p.reply_match(ci, n).is_some() {
+                format!(
+                    "let r = send(\"{name}\", n, [{list}]);\n\
+                     if is_none(r) {{ check(\"{name}\", false, \"no reply\"); }}\n\
+                     else {{ check(\"{name}\", !(\"nack\" in r) && (!(\"status\" in r) || r.status == \"OK\"), `${{r}}`); }}\n"
+                )
+            } else {
+                format!("send_only(\"{name}\", n, [{list}]);\nlog(\"sent\");\n")
+            };
+            self.run_script(r.name.clone(), script, Vec::new(), false, n, None);
+        } else {
+            let si = p.sequences.iter().position(|s| s.name == r.name).unwrap();
+            if let Some(a) = self.dev.seq_args.get_mut(si) {
+                *a = vals;
+            }
+            self.run_sequence(si, n, None);
+        }
+    }
+
+    /// A command-line run that cannot start: with --exit, say why and quit (exit code 2).
+    fn cli_fail(&mut self, msg: &str) {
+        self.note(Kind::Err, msg);
+        if self.exit_after_seq.is_some() {
+            eprintln!("{msg}");
+            std::process::exit(2);
+        }
     }
 }

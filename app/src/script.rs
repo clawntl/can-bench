@@ -39,6 +39,8 @@ pub enum ScriptEv {
     Confirm(String, Sender<bool>),
     /// a file dialog: title, extensions (empty = any); answers the path, None if cancelled
     PickFile(String, Vec<String>, Sender<Option<String>>),
+    /// progress(done, total[, text]): fraction 0..1 and a text for the progress bar
+    Progress(f32, String),
     Done { passed: u32, failed: u32, outcome: Outcome },
 }
 
@@ -570,6 +572,16 @@ fn build_engine(c: Rc<Ctx>, passed: Arc<AtomicU32>, failed: Arc<AtomicU32>) -> E
         }
         ok
     });
+    fn progress(c: &Ctx, done: &Dynamic, total: &Dynamic, text: &str) -> R<()> {
+        let (d, t) = (num(done).ok_or("progress(done, total): done must be a number")?, num(total).ok_or("progress(done, total): total must be a number")?);
+        let f = if t > 0.0 { (d / t).clamp(0.0, 1.0) } else { 0.0 };
+        c.emit(ScriptEv::Progress(f as f32, text.to_string()));
+        Ok(())
+    }
+    let cc = c.clone();
+    e.register_fn("progress", move |done: Dynamic, total: Dynamic| -> R<()> { progress(&cc, &done, &total, "") });
+    let cc = c.clone();
+    e.register_fn("progress", move |done: Dynamic, total: Dynamic, text: &str| -> R<()> { progress(&cc, &done, &total, text) });
     for (fname, kind) in [("log", LogKind::Text), ("info", LogKind::Info), ("warn", LogKind::Warn), ("error", LogKind::Err), ("prompt", LogKind::Prompt)] {
         let cc = c.clone();
         e.register_fn(fname, move |t: Dynamic| cc.log(kind, t.to_string()));

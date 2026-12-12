@@ -5,6 +5,23 @@ turns that heading into the new version, and the section becomes the release not
 
 ## Unreleased
 
+- **Tidier settings windows.** Command and sequence arguments can have a label, a unit, a number of
+  decimals, a scale (enter mH, send H) and a drop-down of `choices`, and can start from the device's
+  current value (`from`). New widgets: `grid` (aligned columns), `inputs` (an argument row without its
+  button) and `progress`; scripts report progress with `progress(done, total, text)`; a popup can run
+  a sequence when it opens (`on_open`).
+- The bundled BLDC-Driver profile uses them: the **Settings** window is one table (value now, new value,
+  Set, when it applies) with drop-downs for the direction, battery and anti-cogging, units everywhere,
+  and it reads the settings when it opens. Firmware updates moved to their own **Firmware…** window
+  with a progress bar. New sequences: **Settings report** (everything stored, in words, plus one line
+  for scripts) and **Both motors test**.
+- **Command line:** `--arg NAME=VALUE` sets a sequence's arguments, `--command NAME` sends a single
+  command, and `--sequence` / `--command` wait until the node has been heard before starting.
+- **Fixed:** sequences started with `--sequence` saw no status yet, so ones that check the state
+  first (Anti-cogging calibration) refused with "start FOC first".
+- **Fixed:** the BLDC-Driver profile showed "firmware: press Info" even after Info for models with
+  short names (it now reads every name page).
+
 ## v0.3.8 (2026-12-11)
 
 - **Files and bulk data in sequences.** New script functions `pick_file`, `read_file`, `crc32` and

@@ -389,6 +389,82 @@ struct ArgDef {
     default: f64,
     min: Option<f64>,
     max: Option<f64>,
+    label: Option<String>,
+    unit: Option<String>,
+    scale: Option<f64>,
+    decimals: Option<usize>,
+    choices: Option<BTreeMap<String, String>>,
+    from: Option<String>,
+}
+
+/// A command or sequence argument. Values are kept in the units shown (`unit`);
+/// a command sends value × `scale`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    pub name: String,
+    pub default: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// shown next to the input (`label`, else the name)
+    pub label: String,
+    pub unit: String,
+    pub scale: f64,
+    pub decimals: Option<usize>,
+    /// a drop-down instead of a number box: (value, text), sorted by value
+    pub choices: Vec<(f64, String)>,
+    /// signal whose latest value (for the card's node) fills the input
+    pub from: Option<String>,
+}
+
+impl Arg {
+    /// A value given as text (command line): a number, or one of the choices' texts (any case).
+    pub fn parse_value(&self, t: &str) -> Result<f64, String> {
+        let t = t.trim();
+        if let Some(c) = self.choices.iter().find(|c| c.1.eq_ignore_ascii_case(t)) {
+            return Ok(c.0);
+        }
+        let v: f64 = t.parse().map_err(|_| {
+            if self.choices.is_empty() {
+                format!("{}: '{t}' is not a number", self.name)
+            } else {
+                format!("{}: '{t}' is not a number or one of: {}", self.name, self.choices.iter().map(|c| c.1.as_str()).collect::<Vec<_>>().join(", "))
+            }
+        })?;
+        if self.min.is_some_and(|m| v < m) || self.max.is_some_and(|m| v > m) {
+            return Err(format!("{}: {v} is outside {}..{}", self.name, self.min.map(|m| m.to_string()).unwrap_or_default(), self.max.map(|m| m.to_string()).unwrap_or_default()));
+        }
+        Ok(v)
+    }
+
+    /// The text shown for a value: its choice, else the number.
+    pub fn value_text(&self, v: f64) -> String {
+        self.choices.iter().find(|c| c.0 == v).map(|c| c.1.clone()).unwrap_or_else(|| format!("{v}"))
+    }
+}
+
+fn compile_arg(a: &ArgDef) -> Result<Arg, String> {
+    let mut choices = Vec::new();
+    for (k, t) in a.choices.iter().flatten() {
+        let v = parse_int(k).map(|v| v as f64).or_else(|| k.trim().parse::<f64>().ok());
+        let v = v.ok_or_else(|| format!("argument {}: choice key '{k}' is not a number", a.name))?;
+        choices.push((v, t.clone()));
+    }
+    choices.sort_by(|x, y| x.0.total_cmp(&y.0));
+    if a.scale == Some(0.0) {
+        return Err(format!("argument {}: scale must not be 0", a.name));
+    }
+    Ok(Arg {
+        name: a.name.clone(),
+        default: a.default,
+        min: a.min,
+        max: a.max,
+        label: a.label.clone().unwrap_or_else(|| a.name.clone()),
+        unit: a.unit.clone().unwrap_or_default(),
+        scale: a.scale.unwrap_or(1.0),
+        decimals: a.decimals,
+        choices,
+        from: a.from.clone(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -486,6 +562,8 @@ struct CardDef {
     color: Option<String>,
     #[serde(default)]
     popup: bool,
+    /// a sequence to run when the popup opens (e.g. one that reads the settings it shows)
+    on_open: Option<String>,
     #[serde(default)]
     widgets: Vec<WidgetDef>,
 }
@@ -534,6 +612,8 @@ pub enum WidgetDef {
         large: bool,
         #[serde(default)]
         small: bool,
+        #[serde(default)]
+        strong: bool,
         color: Option<String>,
         stale_ms: Option<u64>,
         stale_text: Option<String>,
@@ -612,6 +692,22 @@ pub enum WidgetDef {
     Row {
         widgets: Vec<WidgetDef>,
     },
+    /// widgets in aligned columns: one inner list per row
+    Grid {
+        rows: Vec<Vec<WidgetDef>>,
+        #[serde(default)]
+        striped: bool,
+    },
+    /// the argument inputs of a command or sequence, without its button
+    Inputs {
+        command: Option<String>,
+        sequence: Option<String>,
+        /// false: no label before each input (the row already says what it is)
+        #[serde(default = "yes")]
+        labels: bool,
+    },
+    /// progress of the running sequence (its progress() calls); empty while none reports any
+    Progress,
     Separator,
     Bus,
     Nodes,
@@ -705,7 +801,7 @@ pub struct Command {
     id: Expr,
     ext: bool,
     data: Vec<Tok>,
-    pub args: Vec<(String, f64, Option<f64>, Option<f64>)>,
+    pub args: Vec<Arg>,
     reply_id: Option<Expr>,
     reply: Option<Vec<u8>>,
     nack: Option<Vec<u8>>,
@@ -728,13 +824,14 @@ pub struct Card {
     pub node_select: bool,
     pub color: Option<String>,
     pub popup: bool,
+    pub on_open: Option<String>,
     pub widgets: Vec<WidgetDef>,
 }
 
 pub struct Sequence {
     pub name: String,
     pub script: String,
-    pub args: Vec<(String, f64, Option<f64>, Option<f64>)>,
+    pub args: Vec<Arg>,
     pub stop_after: bool,
     pub help: String,
 }
@@ -859,6 +956,7 @@ impl Profile {
                 node_select: c.node_select,
                 color,
                 popup: c.popup,
+                on_open: c.on_open.clone(),
                 widgets: c.widgets.clone(),
             };
             if c.instances.is_empty() {
@@ -881,14 +979,16 @@ impl Profile {
         let sequences: Vec<Sequence> = def
             .sequences
             .iter()
-            .map(|s| Sequence {
-                name: s.name.clone(),
-                script: s.script.clone(),
-                args: s.args.iter().map(|a| (a.name.clone(), a.default, a.min, a.max)).collect(),
-                stop_after: s.stop_after,
-                help: s.help.clone().unwrap_or_default(),
+            .map(|s| -> Result<Sequence, String> {
+                Ok(Sequence {
+                    name: s.name.clone(),
+                    script: s.script.clone(),
+                    args: s.args.iter().map(compile_arg).collect::<Result<Vec<_>, _>>().map_err(|e| format!("sequence \"{}\": {e}", s.name))?,
+                    stop_after: s.stop_after,
+                    help: s.help.clone().unwrap_or_default(),
+                })
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         for d in &def.derived {
             if find_msg(&d.on).is_err() && !messages.iter().any(|m| m.variants.iter().any(|v| v.name == d.on)) {
                 return Err(format!("derived \"{}\": on = \"{}\" is not a message or variant", d.name, d.on));
@@ -951,6 +1051,16 @@ impl Profile {
                 Err(format!("{w}: unknown signal \"{k}\" (write it as variant.signal, e.g. status.state)"))
             }
         };
+        for c in &self.commands {
+            for a in c.args.iter().filter_map(|a| a.from.as_ref()) {
+                sig(a, &format!("command \"{}\": argument from", c.name))?;
+            }
+        }
+        for s in &self.sequences {
+            for a in s.args.iter().filter_map(|a| a.from.as_ref()) {
+                sig(a, &format!("sequence \"{}\": argument from", s.name))?;
+            }
+        }
         fn check_text(text: &str, keys: &[String], names: &[String], w: &str) -> Result<(), String> {
             for ph in placeholders(text) {
                 let ok = match ph.split_once(':') {
@@ -967,14 +1077,28 @@ impl Profile {
         fn walk(p: &Profile, ws: &[WidgetDef], f: &mut dyn FnMut(&WidgetDef) -> Result<(), String>) -> Result<(), String> {
             for w in ws {
                 f(w)?;
-                if let WidgetDef::Row { widgets } = w {
-                    walk(p, widgets, f)?;
+                match w {
+                    WidgetDef::Row { widgets } => walk(p, widgets, f)?,
+                    WidgetDef::Grid { rows, .. } => {
+                        for r in rows {
+                            walk(p, r, f)?;
+                        }
+                    }
+                    _ => {}
                 }
             }
             Ok(())
         }
         for c in &self.cards {
             let wname = format!("card \"{}\"", c.title);
+            if let Some(s) = &c.on_open {
+                if !c.popup {
+                    return Err(format!("{wname}: on_open is only for popup cards"));
+                }
+                if !self.sequences.iter().any(|x| &x.name == s) {
+                    return Err(format!("{wname}: on_open: no sequence called \"{s}\""));
+                }
+            }
             walk(self, &c.widgets, &mut |w| {
                 match w {
                     WidgetDef::Text { text, .. } => check_text(text, &keys, &names, &wname)?,
@@ -1043,6 +1167,13 @@ impl Profile {
                             return Err(format!("{wname}: rate: no message or variant called \"{message}\""));
                         }
                     }
+                    WidgetDef::Inputs { command, sequence, .. } => match (command, sequence) {
+                        (Some(c), None) if self.commands.iter().any(|x| &x.name == c) => {}
+                        (None, Some(s)) if self.sequences.iter().any(|x| &x.name == s) => {}
+                        (Some(c), None) => return Err(format!("{wname}: inputs: no command called \"{c}\"")),
+                        (None, Some(s)) => return Err(format!("{wname}: inputs: no sequence called \"{s}\"")),
+                        _ => return Err(format!("{wname}: inputs needs exactly one of command or sequence")),
+                    },
                     _ => {}
                 }
                 Ok(())
@@ -1167,8 +1298,8 @@ impl Profile {
                     let v = if name == "n" {
                         n as f64
                     } else {
-                        let i = c.args.iter().position(|a| &a.0 == name).ok_or_else(|| format!("unknown argument {name}"))?;
-                        args.get(i).copied().unwrap_or(c.args[i].1)
+                        let i = c.args.iter().position(|a| &a.name == name).ok_or_else(|| format!("unknown argument {name}"))?;
+                        args.get(i).copied().unwrap_or(c.args[i].default) * c.args[i].scale
                     };
                     let mut buf = vec![0u8; kind.size()];
                     write_value(*kind, v, &mut buf)?;
@@ -1422,12 +1553,12 @@ fn parse_hex_prefix(s: &str) -> Result<Vec<u8>, String> {
 
 fn compile_command(c: &CommandDef, has_nodes: bool) -> Result<Command, String> {
     let id = c.id.expr().map_err(|e| format!("id: {e}"))?;
-    let args: Vec<(String, f64, Option<f64>, Option<f64>)> = c.args.iter().map(|a| (a.name.clone(), a.default, a.min, a.max)).collect();
+    let args: Vec<Arg> = c.args.iter().map(compile_arg).collect::<Result<_, _>>()?;
     let mut data = Vec::new();
     for t in c.data.split_whitespace() {
         if let Some(inner) = t.strip_prefix('{').and_then(|t| t.strip_suffix('}')) {
             let (name, ty) = inner.split_once(':').unwrap_or((inner, "u8"));
-            if name != "n" && !args.iter().any(|a| a.0 == name) {
+            if name != "n" && !args.iter().any(|a| a.name == name) {
                 return Err(format!("data uses {{{name}}} but there is no argument called {name}"));
             }
             data.push(Tok::Arg(name.to_string(), Kind::parse(ty)?));
@@ -1537,7 +1668,23 @@ mod tests {
 
         // a second selector byte picks the variant (config active / pending), text fields
         let d = p.decode(&frame(0x101, &[0x21, 1, 3, 0x09, 0, 0, 0, 0]));
-        assert_eq!(p.describe(&d[0]), "config_pending n1: node_id=3 flags=INVERT|UNSAVED zero_angle=0.000 rad");
+        assert_eq!(p.describe(&d[0]), "config_pending n1: node_id=3 flags=INVERT|UNSAVED direction=inverted alignment=none stored unsaved=yes zero_angle=0.000 rad");
+
+        // arguments: units and scale (L in mH, sent in H), choices by text, range checks
+        let ci = p.commands.iter().position(|c| c.name == "Set phase inductance").unwrap();
+        let a = &p.commands[ci].args[0];
+        assert_eq!((a.label.as_str(), a.unit.as_str(), a.scale), ("L", "mH", 0.001));
+        let f = p.build_command(ci, 1, &[0.25]).unwrap();
+        assert_eq!(&f.data[2..6], &0.00025f32.to_be_bytes()[..]);
+        let ci = p.commands.iter().position(|c| c.name == "Set battery type").unwrap();
+        let a = &p.commands[ci].args[0];
+        assert_eq!(a.parse_value("li-ion"), Ok(2.0));
+        assert_eq!(a.parse_value("3"), Ok(3.0));
+        assert!(a.parse_value("NiMH").unwrap_err().contains("LiPo, LiHV, Li-Ion"));
+        assert!(a.parse_value("9").unwrap_err().contains("outside"));
+        assert_eq!(a.value_text(1.0), "LiHV");
+        assert_eq!(a.from.as_deref(), Some("param_battery_type.value"));
+        assert_eq!(p.cards.iter().find(|c| c.title == "Settings").unwrap().on_open.as_deref(), Some("Read settings"));
         let d = p.decode(&frame(0x101, &[0x27, 2, b'D', b'r', b'i', b'v', 0, 0]));
         assert_eq!(p.describe(&d[0]), "model_2 n1: chars=Driv");
 
@@ -1613,6 +1760,26 @@ widgets = [{{ type = \"value\", signal = \"m.x\", large = true }}]
             n += 1;
         }
         assert!(n >= 5, "found {n} examples");
+    }
+
+    #[test]
+    fn arguments_and_new_widgets() {
+        let base = "name = \"x\"\n[[message]]\nname = \"st\"\nid = 0x100\nsignals = [{ name = \"v\", byte = 0, type = \"u8\" }]\n\
+                    [[command]]\nname = \"Set\"\nid = 0x20\ndata = \"01 {v:u8}\"\nargs = [{ name = \"v\", choices = { 0 = \"off\", 0x10 = \"on\" }, from = \"st.v\", unit = \"%\" }]\n";
+        let p = Profile::parse(base, "x").unwrap();
+        assert_eq!(p.commands[0].args[0].choices, vec![(0.0, "off".to_string()), (16.0, "on".to_string())]);
+        // grid, inputs and progress widgets in a card
+        let ok = format!("{base}[[card]]\ntitle = \"c\"\nwidgets = [{{ type = \"grid\", rows = [[{{ type = \"inputs\", command = \"Set\" }}, {{ type = \"progress\" }}]] }}]\n");
+        Profile::parse(&ok, "x").unwrap();
+        // errors name the problem
+        let bad_from = base.replace("from = \"st.v\"", "from = \"st.nope\"");
+        assert!(Profile::parse(&bad_from, "x").err().unwrap().contains("unknown signal \"st.nope\""));
+        let bad_choice = base.replace("0x10 = \"on\"", "abc = \"on\"");
+        assert!(Profile::parse(&bad_choice, "x").err().unwrap().contains("choice key 'abc'"));
+        let bad_inputs = format!("{base}[[card]]\ntitle = \"c\"\nwidgets = [{{ type = \"grid\", rows = [[{{ type = \"inputs\", command = \"Nope\" }}]] }}]\n");
+        assert!(Profile::parse(&bad_inputs, "x").err().unwrap().contains("inputs: no command called \"Nope\""));
+        let bad_open = format!("{base}[[card]]\ntitle = \"c\"\non_open = \"Nope\"\npopup = true\n");
+        assert!(Profile::parse(&bad_open, "x").err().unwrap().contains("on_open: no sequence"));
     }
 
     #[test]
