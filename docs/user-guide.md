@@ -166,6 +166,14 @@ the Auto test.
 
 ![Settings window](images/settings-popup.png)
 
+A profile can open windows from a card (*Settings…*, *Firmware…* in the BLDC-Driver profile). The
+BLDC-Driver **Settings** window reads the board's settings when it opens and lists each one with its
+value now, an input that starts from that value (a drop-down where there is a fixed set of choices),
+and **Set**; the last column says when a change takes effect. **Firmware** shows the board, firmware
+and bootloader versions and updates the firmware over CAN with a progress bar.
+
+![Firmware window during an update](images/firmware-popup.png)
+
 ## Firmware Update page
 
 ![Firmware Update page](images/firmware.png)
@@ -206,8 +214,10 @@ The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be
 | `--demo` | Add the simulated *Demo bus* adapter |
 | `--profile FILE` | Load a device profile at start |
 | `--open` | Open the selected adapter at start |
-| `--sequence NAME [--node N]` | Run a sequence as soon as the adapter is open (node: default the first card's) |
-| `--exit` | With `--sequence`: print the results and quit; exit code 0 = all checks passed, 1 = failed or aborted. Handy for a test station: `can-bench --profile p.toml --open --sequence "Auto test" --node 1 --exit` |
+| `--sequence NAME [--node N]` | Run a sequence once the adapter is open and the node has been heard (up to 3 s), so the script sees its status (node: default the first card's) |
+| `--command NAME [--node N]` | Send one command the same way; with `--exit` it prints the reply and the exit code says whether it was accepted (0) or refused / not answered (1) |
+| `--arg NAME=VALUE` | With `--sequence` / `--command`, repeatable: sets that argument (a number, or a drop-down's text: `--arg battery_type=Li-Ion`). An unknown name or a value out of range stops with exit code 2, and so does an adapter that is not open 5 s after the start |
+| `--exit` | With `--sequence` / `--command`: print the results and quit; exit code 0 = all checks passed, 1 = failed or aborted. Handy for a test station: `can-bench --profile p.toml --open --sequence "Auto test" --node 1 --exit` |
 | `--file PATH` | With `--sequence`: the file a sequence's `pick_file` would ask for (for example the firmware image of **Update firmware**) |
 | `--yes` | With `--sequence`: answer OK to every question the sequence asks (`confirm`) |
 | `--device`, `--firmware`, `--periodic` | Start on the Device page / Firmware page / with the periodic list open |

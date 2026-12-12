@@ -4,7 +4,7 @@
 
 use super::devtab::{Confirm, Edit, BUILTINS, HISTORY_SECS};
 use super::{th, App, Kind, C_ERR, C_INFO, C_RX, C_TIME, C_TX, C_WARN};
-use crate::profile::{placeholders, Card, NodeSel, Profile, WidgetDef};
+use crate::profile::{placeholders, Arg, Card, NodeSel, Profile, WidgetDef};
 use eframe::egui::{self, Color32, RichText, Sense};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -211,6 +211,9 @@ impl App {
                 if let Some(r) = &self.dev.running {
                     ui.separator();
                     ui.label(RichText::new(format!("⏳ {}", r.name)).color(C_INFO()).strong());
+                    if let Some((f, t)) = &r.progress {
+                        ui.add(egui::ProgressBar::new(*f).desired_width(140.0).text(if t.is_empty() { format!("{:.0} %", f * 100.0) } else { t.clone() }));
+                    }
                     if ui.button("Abort").clicked() {
                         acts.push(Act::Abort);
                     }
@@ -488,10 +491,35 @@ impl App {
         resp.rect
     }
 
+    /// The argument inputs of a command or sequence. Inputs with `from` take the signal's value for
+    /// `node` whenever it arrives or changes (and keep what you type until then).
+    fn inputs_ui(&mut self, ui: &mut egui::Ui, p: &Profile, command: Option<&str>, sequence: Option<&str>, node: i64, labels: bool) {
+        let (seq, idx, args) = if let Some(ci) = command.and_then(|c| p.commands.iter().position(|x| x.name == c)) {
+            (false, ci, &p.commands[ci].args)
+        } else if let Some(si) = sequence.and_then(|s| p.sequences.iter().position(|x| x.name == s)) {
+            (true, si, &p.sequences[si].args)
+        } else {
+            return;
+        };
+        for (ai, a) in args.iter().enumerate() {
+            if let Some(Some(x)) = a.from.as_ref().and_then(|k| self.sig_text(k, node)).map(|t| t.3) {
+                let seen = (node, x.to_bits());
+                if x.is_finite() && self.dev.arg_seen.get(&(seq, idx, ai)) != Some(&seen) {
+                    self.dev.arg_seen.insert((seq, idx, ai), seen);
+                    let x = if a.choices.is_empty() { x } else { a.choices.iter().map(|c| c.0).find(|c| (c - x).abs() < 1e-6).unwrap_or(x) };
+                    let v = if seq { &mut self.dev.seq_args[idx][ai] } else { &mut self.dev.args[idx][ai] };
+                    *v = x;
+                }
+            }
+            let v = if seq { &mut self.dev.seq_args[idx][ai] } else { &mut self.dev.args[idx][ai] };
+            arg_input(ui, v, a, labels, ui.scope_id().with(("arg", seq, idx, ai, node)));
+        }
+    }
+
     fn widget_ui(&mut self, ui: &mut egui::Ui, w: &WidgetDef, wc: &Wc, acts: &mut Vec<Act>) {
         let p = self.dev.profile.clone().unwrap();
         match w {
-            WidgetDef::Text { text, large, small, color, stale_ms, stale_text } => {
+            WidgetDef::Text { text, large, small, strong, color, stale_ms, stale_text } => {
                 let (t, stale) = match self.fill(text, wc.node, *stale_ms) {
                     Some(t) => (t, false),
                     None => (stale_text.clone().unwrap_or_else(|| self.fill(text, wc.node, None).unwrap_or_default()), true),
@@ -502,6 +530,9 @@ impl App {
                 }
                 if *small {
                     rt = rt.small();
+                }
+                if *strong {
+                    rt = rt.strong();
                 }
                 rt = if stale { rt.color(C_TIME()) } else if let Some(c) = color.as_deref().and_then(parse_color) { rt.color(c) } else { rt };
                 ui.label(rt);
@@ -662,18 +693,7 @@ impl App {
                         }
                     }
                     if *inputs {
-                        if let Some(ci) = command.as_ref().and_then(|c| p.commands.iter().position(|x| &x.name == c)) {
-                            for (ai, a) in p.commands[ci].args.iter().enumerate() {
-                                ui.label(RichText::new(&a.0).color(C_TIME()));
-                                arg_input(ui, &mut self.dev.args[ci][ai], a);
-                            }
-                        }
-                        if let Some(si) = sequence.as_ref().and_then(|s| p.sequences.iter().position(|x| &x.name == s)) {
-                            for (ai, a) in p.sequences[si].args.iter().enumerate() {
-                                ui.label(RichText::new(&a.0).color(C_TIME()));
-                                arg_input(ui, &mut self.dev.seq_args[si][ai], a);
-                            }
-                        }
+                        self.inputs_ui(ui, &p, command.as_deref(), sequence.as_deref(), wc.node, true);
                     }
                 });
             }
@@ -721,6 +741,25 @@ impl App {
                         self.widget_ui(ui, w, wc, acts);
                     }
                 });
+            }
+            WidgetDef::Grid { rows, striped } => {
+                let id = ui.scope_id().with(("grid", wc.card.as_str(), rows.len(), rows.first().map(|r| r.len()).unwrap_or(0)));
+                egui::Grid::new(id).striped(*striped).spacing([12.0, 6.0]).show(ui, |ui| {
+                    for r in rows {
+                        for w in r {
+                            ui.horizontal(|ui| self.widget_ui(ui, w, wc, acts));
+                        }
+                        ui.end_row();
+                    }
+                });
+            }
+            WidgetDef::Inputs { command, sequence, labels } => {
+                ui.horizontal(|ui| self.inputs_ui(ui, &p, command.as_deref(), sequence.as_deref(), wc.node, *labels));
+            }
+            WidgetDef::Progress => {
+                if let Some((f, t)) = self.dev.running.as_ref().filter(|r| r.node == wc.node).and_then(|r| r.progress.clone()) {
+                    ui.add(egui::ProgressBar::new(f).text(if t.is_empty() { format!("{:.0} %", f * 100.0) } else { t }));
+                }
             }
             WidgetDef::Separator => {
                 ui.separator();
@@ -1003,10 +1042,7 @@ impl App {
                     }
                 }
                 ui.horizontal(|ui| {
-                    for (ai, a) in c.args.iter().enumerate() {
-                        ui.label(&a.0);
-                        arg_input(ui, &mut self.dev.args[ci][ai], a);
-                    }
+                    self.inputs_ui(ui, &p, Some(c.name.as_str()), None, n, true);
                     if c.confirm {
                         ui.label(RichText::new("asks first").small().color(C_TIME()));
                     }
@@ -1034,10 +1070,7 @@ impl App {
                 if b.clicked() {
                     acts.push(Act::Sequence(si, n, wc.owner.clone()));
                 }
-                for (ai, a) in s.args.iter().enumerate() {
-                    ui.label(&a.0);
-                    arg_input(ui, &mut self.dev.seq_args[si][ai], a);
-                }
+                self.inputs_ui(ui, &p, None, Some(s.name.as_str()), n, true);
             });
         }
         if ui.add_enabled(self.dev.running.is_some(), egui::Button::new("Abort")).clicked() {
@@ -1245,7 +1278,15 @@ impl App {
                 Act::Sequence(si, n, card) => self.run_sequence(si, n, Some(card)),
                 Act::Open(title, n, owner) => {
                     self.dev.popups.retain(|p| p.0 != title);
-                    self.dev.popups.push((title, n, Some(owner)));
+                    self.dev.popups.push((title.clone(), n, Some(owner.clone())));
+                    // its on_open sequence, when nothing else is running (it would be refused)
+                    let on_open = self.dev.profile.as_ref().and_then(|p| {
+                        let s = p.cards.iter().find(|c| c.title == title)?.on_open.as_ref()?;
+                        p.sequences.iter().position(|x| &x.name == s)
+                    });
+                    if let Some(si) = on_open.filter(|_| self.is_open && self.dev.running.is_none()) {
+                        self.run_sequence(si, n, Some(owner));
+                    }
                 }
                 Act::StopAll => self.stop_everything(),
                 Act::Abort => self.abort_sequence(),
@@ -1405,14 +1446,31 @@ mod tests {
     }
 }
 
-fn arg_input(ui: &mut egui::Ui, v: &mut f64, a: &(String, f64, Option<f64>, Option<f64>)) {
-    let whole = [Some(a.1), a.2, a.3].iter().flatten().all(|x| x.fract() == 0.0);
+/// One argument: its label (unless `label` is false), then a drop-down (choices) or a number box with its unit.
+fn arg_input(ui: &mut egui::Ui, v: &mut f64, a: &Arg, label: bool, id: egui::Id) {
+    if label {
+        ui.label(RichText::new(&a.label).color(C_TIME()));
+    }
+    if !a.choices.is_empty() {
+        egui::ComboBox::from_id_salt(id).selected_text(a.value_text(*v)).show_ui(ui, |ui| {
+            for (x, t) in &a.choices {
+                ui.selectable_value(v, *x, t);
+            }
+        });
+        return;
+    }
+    let whole = a.decimals == Some(0) || (a.decimals.is_none() && [Some(a.default), a.min, a.max].iter().flatten().all(|x| x.fract() == 0.0));
     let mut d = egui::DragValue::new(v).speed(if whole { 0.2 } else { 0.1 });
     if whole {
         d = d.fixed_decimals(0);
+    } else if let Some(n) = a.decimals {
+        d = d.fixed_decimals(n);
     }
-    if let (Some(lo), Some(hi)) = (a.2, a.3) {
+    if let (Some(lo), Some(hi)) = (a.min, a.max) {
         d = d.range(lo..=hi);
+    }
+    if !a.unit.is_empty() {
+        d = d.suffix(format!(" {}", a.unit));
     }
     ui.add(d);
 }

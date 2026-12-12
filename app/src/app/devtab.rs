@@ -86,6 +86,9 @@ pub(super) struct Running {
     pub rx: Receiver<ScriptEv>,
     pub stop_after: bool,
     pub card: Option<String>,
+    pub node: i64,
+    /// the script's last progress() call
+    pub progress: Option<(f32, String)>,
 }
 
 pub struct Edit {
@@ -107,6 +110,8 @@ pub struct DevState {
     pub(super) sel_node: i64,
     pub(super) args: Vec<Vec<f64>>,
     pub(super) seq_args: Vec<Vec<f64>>,
+    /// argument inputs with `from`: (sequence?, index, argument) -> (node, value bits) last copied in
+    pub(super) arg_seen: HashMap<(bool, usize, usize), (i64, u64)>,
     pub(super) pending: Vec<Pending>,
     pub(super) log: Vec<LogLine>,
     pub outputs: Vec<OutState>,
@@ -155,6 +160,7 @@ impl DevState {
             sel_node: 1,
             args: Vec::new(),
             seq_args: Vec::new(),
+            arg_seen: HashMap::new(),
             pending: Vec::new(),
             log: Vec::new(),
             outputs: Vec::new(),
@@ -215,8 +221,9 @@ impl DevState {
                         sent: 0,
                     })
                     .collect();
-                self.args = p.commands.iter().map(|c| c.args.iter().map(|a| a.1).collect()).collect();
-                self.seq_args = p.sequences.iter().map(|s| s.args.iter().map(|a| a.1).collect()).collect();
+                self.args = p.commands.iter().map(|c| c.args.iter().map(|a| a.default).collect()).collect();
+                self.seq_args = p.sequences.iter().map(|s| s.args.iter().map(|a| a.default).collect()).collect();
+                self.arg_seen.clear();
                 if let Some(n) = &p.nodes {
                     self.sel_node = self.sel_node.clamp(n.min, n.max);
                 }
@@ -323,6 +330,7 @@ impl DevState {
             ws.iter().any(|w| match w {
                 WidgetDef::Slider { output, .. } => output == name,
                 WidgetDef::Row { widgets } => has(widgets, name),
+                WidgetDef::Grid { rows, .. } => rows.iter().any(|r| has(r, name)),
                 _ => false,
             })
         }
@@ -705,6 +713,13 @@ impl App {
     pub(super) fn run_sequence(&mut self, si: usize, n: i64, card: Option<String>) {
         let Some(p) = self.dev.profile.clone() else { return };
         let seq = &p.sequences[si];
+        let args = seq.args.iter().zip(self.dev.seq_args.get(si).cloned().unwrap_or_default()).map(|(a, v)| (a.name.clone(), v)).collect();
+        self.run_script(seq.name.clone(), seq.script.clone(), args, seq.stop_after, n, card);
+    }
+
+    /// Runs a script in the background as a sequence (also for `--command`).
+    pub(super) fn run_script(&mut self, name: String, script: String, args: Vec<(String, f64)>, stop_after: bool, n: i64, card: Option<String>) {
+        let Some(p) = self.dev.profile.clone() else { return };
         if self.dev.running.is_some() {
             self.dev_log(Kind::Warn, "Another sequence is running. Abort it first.".into());
             return;
@@ -715,10 +730,9 @@ impl App {
         };
         let abort = Arc::new(AtomicBool::new(false));
         let (tx, rx) = channel();
-        let args = seq.args.iter().zip(self.dev.seq_args.get(si).cloned().unwrap_or_default()).map(|(a, v)| (a.0.clone(), v)).collect();
         let ctx = script::Ctx {
-            name: seq.name.clone(),
-            script: seq.script.clone(),
+            name: name.clone(),
+            script,
             profile: p.clone(),
             link: link.tx.clone(),
             shared: self.dev.shared.clone(),
@@ -732,8 +746,8 @@ impl App {
             file_arg: self.seq_file.take(),
             auto_yes: std::mem::take(&mut self.seq_yes),
         };
-        self.dev_log(Kind::Note, format!("==== {} (node {n}) ====", seq.name));
-        self.dev.running = Some(Running { name: seq.name.clone(), abort, rx, stop_after: seq.stop_after, card });
+        self.dev_log(Kind::Note, format!("==== {name} (node {n}) ===="));
+        self.dev.running = Some(Running { name, abort, rx, stop_after, card, node: n, progress: None });
         script::spawn(ctx);
     }
 
@@ -790,6 +804,11 @@ impl App {
                     }
                 }
                 ScriptEv::FdFrames => self.sync_periodic(),
+                ScriptEv::Progress(f, t) => {
+                    if let Some(r) = &mut self.dev.running {
+                        r.progress = Some((f, t));
+                    }
+                }
                 ScriptEv::Confirm(t, tx) => self.dev.confirm = Some(Confirm::Script(t, tx)),
                 ScriptEv::PickFile(title, exts, tx) => {
                     let mut d = rfd::FileDialog::new().set_title(&title);
