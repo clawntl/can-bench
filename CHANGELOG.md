@@ -1,9 +1,18 @@
 # Changelog
 
-Write changes under **Unreleased** as you make them. Releasing (Actions → Release → Run workflow)
+Write changes under **Unreleased** as you make them. Releasing (Actions → Build → Run workflow)
 turns that heading into the new version, and the section becomes the release notes on GitHub.
 
 ## Unreleased
+
+- **New look**, shared with our other apps: a list of pages at the left, one bar with the adapter's state at
+  the bottom of every page, and light and dark colours that can follow your desktop.
+- **Settings** has the theme, the firmware folder and the updates. Updates can also offer previews or
+  install a certain version.
+- Popup windows can be scrolled, and Device page sliders show where zero is.
+- New: a **Debian / Ubuntu** package.
+- **Windows installer:** it is a new one. Versions up to 0.3.9 cannot start it by themselves: download
+  `can-bench-…-windows-x64-setup.exe` once and run it. It updates your installation and keeps your settings.
 
 ## v0.3.9 (2026-12-12)
 

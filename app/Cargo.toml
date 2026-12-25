@@ -2,6 +2,7 @@
 name = "can-bench"
 version = "0.3.9"
 edition = "2021"
+rust-version = "1.95"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/clawntl/can-bench"
 description = "CAN analyser terminal and firmware updater for CANable 2.5 (Slcan / Candlelight) adapters"
@@ -11,7 +12,12 @@ name = "can-bench"
 path = "src/main.rs"
 
 [dependencies]
-eframe = "0.37"
+eframe = "0.38.1"
+# The look, the start, the settings file and the updates: https://github.com/clawntl/tidy-kit
+tidy-app = { git = "https://github.com/clawntl/tidy-kit" }
+tidy-store = { git = "https://github.com/clawntl/tidy-kit" }
+tidy-ui = { git = "https://github.com/clawntl/tidy-kit" }
+tidy-update-ui = { git = "https://github.com/clawntl/tidy-kit" }
 # protocol code: Rust/ in the firmware repository. Working on both: see its Rust/README.md
 canable25 = { git = "https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight", rev = "0248824a34cc403a2587b37807b2fd5a29d3349a" }
 nusb = "0.2"
@@ -21,20 +27,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 chrono = "0.4"
 ureq = { version = "3", features = ["platform-verifier"] }
 serde_json = "1"
-egui_plot = "0.38"
+egui_plot = "0.39"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1"
 rhai = "1.27.0"
 toml_edit = "0.25.19"
-zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
-flate2 = "1.1.11"
-tar = "0.4.46"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-winit = "0.30"
-
-[target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
 
 [profile.release]
 opt-level = 3

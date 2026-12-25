@@ -3,12 +3,15 @@
 //! drag cards between columns, resize columns, hide/add cards and save the layout to the profile.
 
 use super::devtab::{Confirm, Edit, BUILTINS, HISTORY_SECS};
-use super::{th, App, Kind, C_ERR, C_INFO, C_RX, C_TIME, C_TX, C_WARN};
+use super::ink::{auto_color, parse_color};
+use super::{App, Kind};
+use crate::look::{self, Tone, Words};
 use crate::profile::{placeholders, Arg, Card, NodeSel, Profile, WidgetDef};
-use eframe::egui::{self, Color32, RichText, Sense};
+use eframe::egui::{self, Color32, Sense};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
+use tidy_ui::{size, Button, Choice, Glyph, Status, Theme};
 
 /// Where a widget is drawn: which card, for which node.
 #[derive(Clone)]
@@ -35,58 +38,16 @@ enum Act {
     FdFrames(bool),
     SaveLayout,
 }
-
-pub(super) fn parse_color(s: &str) -> Option<Color32> {
-    let s = s.trim();
-    if let Some(h) = s.strip_prefix('#') {
-        let v = u32::from_str_radix(h, 16).ok()?;
-        return match h.len() {
-            6 => Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)),
-            3 => Some(Color32::from_rgb(((v >> 8) & 0xF) as u8 * 17, ((v >> 4) & 0xF) as u8 * 17, (v & 0xF) as u8 * 17)),
-            _ => None,
-        };
-    }
-    Some(match s.to_ascii_lowercase().as_str() {
-        "green" => th((60, 170, 80), (80, 190, 100)),
-        "red" => th((210, 60, 55), (225, 85, 80)),
-        "orange" => th((230, 140, 30), (240, 160, 60)),
-        "yellow" => th((215, 185, 30), (225, 200, 70)),
-        "blue" => th((50, 120, 210), (90, 150, 235)),
-        "purple" => th((140, 80, 190), (170, 120, 220)),
-        "gray" | "grey" => th((150, 150, 158), (110, 112, 120)),
-        _ => return None,
-    })
-}
-
-const AUTO_COLORS: [(u8, u8, u8); 6] = [(38, 139, 210), (211, 54, 130), (133, 153, 0), (203, 75, 22), (108, 113, 196), (42, 161, 152)];
-
-fn auto_color(i: usize) -> Color32 {
-    let c = AUTO_COLORS[i % AUTO_COLORS.len()];
-    Color32::from_rgb(c.0, c.1, c.2)
-}
-
-fn text_on(bg: Color32) -> Color32 {
-    let l = 0.299 * bg.r() as f32 + 0.587 * bg.g() as f32 + 0.114 * bg.b() as f32;
-    if l > 150.0 { Color32::from_rgb(20, 20, 20) } else { Color32::WHITE }
-}
-
-fn badge(ui: &mut egui::Ui, text: &str, bg: Color32) -> egui::Response {
-    chip(ui, RichText::new(text).color(text_on(bg)).strong(), bg)
-}
-
-/// A rounded tag: `text` on `bg`, never broken over lines. It is one widget of a fixed size,
-/// so in a wrapping row (`horizontal_wrapped`) a chip that doesn't fit goes to the next line
-/// whole. (A `Frame` with a label inside would instead start on the current line and wrap its
-/// text into the space left, a letter per line.)
-fn chip(ui: &mut egui::Ui, text: RichText, bg: Color32) -> egui::Response {
-    let margin = egui::vec2(8.0, 2.0);
-    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + 2.0 * margin, egui::Sense::hover());
-    if ui.is_rect_visible(rect) {
-        ui.painter().rect_filled(rect, 4.0, bg);
-        ui.painter().galley(rect.min + margin, galley, ui.visuals().text_color());
-    }
-    resp
+/// How far a sequence is, with its own words if it has any. As wide as `width`.
+fn progress(ui: &mut egui::Ui, part: f32, text: &str, width: f32) {
+    ui.allocate_ui(egui::vec2(width, size::CONTROL), |ui| {
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            let percent = format!("{:.0} %", part * 100.0);
+            look::small(ui, if text.is_empty() { &percent } else { text }, Tone::Dim);
+            tidy_ui::progress(ui, "Sequence", part);
+        });
+    });
 }
 
 impl App {
@@ -102,13 +63,13 @@ impl App {
             let v = match ph.split_once(':') {
                 Some(("count", m)) => self.dev.counts.get(&(Some(node), m.to_string())).or_else(|| self.dev.counts.get(&(None, m.to_string()))).copied().unwrap_or(0).to_string(),
                 Some(("raw", k)) => match self.sig_text(k, node) {
-                    Some((_, _, age, num)) if stale_ms.is_none_or(|s| age.as_millis() as u64 <= s) => num.map(|x| format!("{x}")).unwrap_or_else(|| "–".into()),
+                    Some((_, _, age, num)) if stale_ms.is_none_or(|s| age.as_millis() as u64 <= s) => num.map(|x| format!("{x}")).unwrap_or_else(|| "\u{2013}".into()),
                     _ if stale_ms.is_some() => return None,
-                    _ => "–".into(),
+                    _ => "\u{2013}".into(),
                 },
                 Some(("hex", k)) => match self.sig_text(k, node) {
                     Some((_, _, _, Some(x))) => format!("0x{:X}", x as i64),
-                    _ => "–".into(),
+                    _ => "\u{2013}".into(),
                 },
                 _ => match ph.as_str() {
                     "n" => node.to_string(),
@@ -118,13 +79,13 @@ impl App {
                     k => match self.sig_text(k, node) {
                         Some((t, _, age, _)) => {
                             // with stale_ms, "no value" (NaN / invalid) counts as missing too
-                            if stale_ms.is_some_and(|s| age.as_millis() as u64 > s || t == "NaN" || t == "–") {
+                            if stale_ms.is_some_and(|s| age.as_millis() as u64 > s || t == "NaN" || t == "\u{2013}") {
                                 return None;
                             }
                             t
                         }
                         None if stale_ms.is_some() => return None,
-                        None => "–".into(),
+                        None => "\u{2013}".into(),
                     },
                 },
             };
@@ -139,104 +100,121 @@ impl App {
         if self.dev.edit.is_some() {
             self.edit_bar(ui, &mut acts);
         }
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            self.columns_ui(ui, &mut acts);
-        });
+        self.columns_ui(ui, &mut acts);
         self.popups_ui(ui.ctx(), &mut acts);
         self.confirm_ui(ui.ctx(), &mut acts);
         self.apply(acts);
     }
 
     fn header_ui(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
-        egui::Panel::top("dev_profile").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).fill(th((236, 240, 247), (30, 33, 40)))).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Device profile").strong().color(th((40, 70, 140), (130, 170, 240))));
-                let name = self.dev.profile.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| "none loaded".into());
-                ui.label(RichText::new(name).strong());
-                if ui.button("📂 Load…").on_hover_text("Open a .toml device profile").clicked() {
-                    let mut d = rfd::FileDialog::new().add_filter("Device profile", &["toml"]);
-                    if let Some(dir) = self.dev.path.as_ref().and_then(|p| p.parent()) {
-                        d = d.set_directory(dir);
-                    }
-                    if let Some(p) = d.pick_file() {
-                        acts.push(Act::Load(p));
-                    }
+        let hint = match (&self.dev.profile, &self.dev.path) {
+            (Some(p), Some(path)) => format!("{} ({})", p.name, path.display()),
+            (Some(p), None) => p.name.clone(),
+            _ => "No device profile loaded".into(),
+        };
+        tidy_ui::heading_with(ui, "Device", &hint, |ui| {
+            let load = tidy_ui::icon_button(ui, Glyph::Folder, "Load profile", if self.dev.profile.is_some() { Button::Normal } else { Button::Primary });
+            if load.on_hover_text("Open a .toml device profile").clicked() {
+                let mut d = rfd::FileDialog::new().add_filter("Device profile", &["toml"]);
+                if let Some(dir) = self.dev.path.as_ref().and_then(|p| p.parent()) {
+                    d = d.set_directory(dir);
                 }
-                if let Some(p) = &self.dev.path {
-                    let file = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-                    ui.label(RichText::new(file).small().color(C_TIME())).on_hover_text(p.display().to_string());
-                    if ui.button("⟳ Reload").on_hover_text("Read the file again after editing it").clicked() {
-                        acts.push(Act::Reload);
-                    }
-                    if ui.button("✖").on_hover_text("Unload the profile").clicked() {
-                        acts.push(Act::Unload);
-                    }
+                if let Some(p) = d.pick_file() {
+                    acts.push(Act::Load(p));
                 }
-                ui.separator();
-                ui.checkbox(&mut self.dev.decode_trace, "Decode in trace").on_hover_text("Add the decoded values to frames on the CAN Terminal page");
-                if ui.button("Clear values").on_hover_text("Forget decoded values, nodes and statistics").clicked() {
-                    self.dev.reset_seen();
+            }
+            if self.dev.path.is_some() {
+                if tidy_ui::button(ui, "Reload", Button::Normal).on_hover_text("Read the file again after editing it").clicked() {
+                    acts.push(Act::Reload);
                 }
-                let editing = self.dev.edit.is_some();
-                if ui.selectable_label(editing, "✏ Edit layout").on_hover_text("Move, resize, hide and add cards").clicked() && !editing {
-                    self.dev.edit = Some(Edit { before: (self.dev.layout.clone(), self.dev.widths.clone()), drag: None });
+                if tidy_ui::button(ui, "Unload", Button::Normal).on_hover_text("Unload the profile").clicked() {
+                    acts.push(Act::Unload);
                 }
-                ui.separator();
-                if let Some(b) = self.dev.profile.as_ref().and_then(|p| p.bus.clone()) {
-                    let txt = format!("Bus {} · {:.1} %{}", crate::timing::fmt_baud(b.bitrate as f64), b.sample_point, b.data_bitrate.map(|d| format!(" · FD {}", crate::timing::fmt_baud(d as f64))).unwrap_or_default());
-                    let matches = self.baud(false) == b.bitrate && (self.nom_sp - b.sample_point).abs() < 0.05 && self.fd == b.data_bitrate.is_some();
-                    ui.label(RichText::new(txt).small().color(if matches { C_TIME() } else { C_WARN() }));
-                    if !matches && ui.add_enabled(self.link.is_none(), egui::Button::new("Apply")).on_hover_text("Use the profile's bus settings (adapter must be closed)").clicked() {
-                        acts.push(Act::ApplyBus);
-                    }
-                }
-                if self.dev.profile.is_some() {
-                    let (mut on, link_fd) = {
-                        let s = self.dev.shared.lock().unwrap();
-                        (s.fd_frames, s.link_fd)
-                    };
-                    let classic = on && self.is_open && !link_fd;
-                    let text = if classic { RichText::new("FD frames").color(C_WARN()) } else { RichText::new("FD frames") };
-                    let hint = if classic {
-                        "The adapter is open in classic CAN mode, so frames go out as classic CAN. Open it with CAN FD ticked to send FD."
-                    } else {
-                        "Send commands, outputs and script frames as CAN FD with bit-rate switch (when the adapter is open in CAN FD mode)"
-                    };
-                    if ui.checkbox(&mut on, text).on_hover_text(hint).changed() {
-                        acts.push(Act::FdFrames(on));
-                    }
-                }
-                let (txt, col) = if self.is_open { ("● adapter open", C_RX()) } else { ("● adapter closed – open it on the CAN Terminal page", C_WARN()) };
-                ui.label(RichText::new(txt).color(col));
-                if let Some(r) = &self.dev.running {
-                    ui.separator();
-                    ui.label(RichText::new(format!("⏳ {}", r.name)).color(C_INFO()).strong());
-                    if let Some((f, t)) = &r.progress {
-                        ui.add(egui::ProgressBar::new(*f).desired_width(140.0).text(if t.is_empty() { format!("{:.0} %", f * 100.0) } else { t.clone() }));
-                    }
-                    if ui.button("Abort").clicked() {
-                        acts.push(Act::Abort);
-                    }
-                }
-            });
-            if let Some(e) = &self.dev.load_err {
-                ui.label(RichText::new(format!("Cannot load the profile: {e}")).color(C_ERR()));
+            }
+            if self.dev.edit.is_none() && tidy_ui::button(ui, "Edit layout", Button::Normal).on_hover_text("Move, resize, hide and add cards").clicked() {
+                self.dev.edit = Some(Edit { before: (self.dev.layout.clone(), self.dev.widths.clone()), drag: None });
             }
         });
+        if let Some(e) = &self.dev.load_err {
+            look::banner(ui, &format!("Cannot load the profile: {e}"), Tone::Error);
+        }
+        ui.horizontal_wrapped(|ui| {
+            look::tick(ui, &mut self.dev.decode_trace, "Decode in trace").on_hover_text("Add the decoded values to frames on the CAN Terminal page");
+            if self.dev.profile.is_some() {
+                let (mut on, link_fd) = {
+                    let s = self.dev.shared.lock().unwrap();
+                    (s.fd_frames, s.link_fd)
+                };
+                let classic = on && self.is_open && !link_fd;
+                let hint = if classic {
+                    "The adapter is open in classic CAN mode, so frames go out as classic CAN. Open it with CAN FD ticked to send FD."
+                } else {
+                    "Send commands, outputs and script frames as CAN FD with bit-rate switch (when the adapter is open in CAN FD mode)"
+                };
+                if look::tick(ui, &mut on, "FD frames").on_hover_text(hint).changed() {
+                    acts.push(Act::FdFrames(on));
+                }
+                if classic {
+                    look::chip(ui, "Sent as classic CAN", Tone::Warning).on_hover_text(hint);
+                }
+            }
+            if tidy_ui::button(ui, "Clear values", Button::Normal).on_hover_text("Forget decoded values, nodes and statistics").clicked() {
+                self.dev.reset_seen();
+            }
+            if let Some(b) = self.dev.profile.as_ref().and_then(|p| p.bus.clone()) {
+                let fd = b.data_bitrate.map(|d| format!(", FD {}", crate::timing::fmt_baud(d as f64))).unwrap_or_default();
+                let txt = format!("Bus {}, {:.1} %{fd}", crate::timing::fmt_baud(b.bitrate as f64), b.sample_point);
+                let matches = self.baud(false) == b.bitrate && (self.nom_sp - b.sample_point).abs() < 0.05 && self.fd == b.data_bitrate.is_some();
+                look::text(ui, &txt, if matches { Tone::Dim } else { Tone::Warning });
+                if !matches && tidy_ui::button_enabled(ui, self.link.is_none(), "Apply", Button::Normal).on_hover_text("Use the profile's bus settings (adapter must be closed)").clicked() {
+                    acts.push(Act::ApplyBus);
+                }
+            }
+            if !self.is_open {
+                tidy_ui::status(ui, Status::Warning, "Open the adapter on the CAN Terminal page");
+            }
+            if let Some(r) = &self.dev.running {
+                look::chip(ui, &format!("Running: {}", r.name), Tone::Info);
+                if let Some((f, t)) = &r.progress {
+                    progress(ui, *f, t, 200.0);
+                }
+                if tidy_ui::button(ui, "Abort", Button::Normal).clicked() {
+                    acts.push(Act::Abort);
+                }
+            }
+        });
+        ui.add_space(4.0);
     }
 
     fn edit_bar(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
         let p = self.dev.profile.clone();
-        egui::Panel::top("dev_edit").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).fill(th((255, 246, 220), (55, 48, 30)))).show(ui, |ui| {
+        tidy_ui::card(ui, None, |ui| {
+            ui.horizontal(|ui| {
+                look::strong(ui, "Editing the layout");
+                look::small(ui, "Drag cards by their dots, and the bars between columns to resize them.", Tone::Dim);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let can_save = self.dev.path.is_some() && self.dev.profile.is_some();
+                    if tidy_ui::button_enabled(ui, can_save, "Save to profile", Button::Primary).on_hover_text("Write this layout into the profile's [layout] section").clicked() {
+                        acts.push(Act::SaveLayout);
+                    }
+                    if tidy_ui::button(ui, "Done", Button::Normal).on_hover_text("Keep this layout for now without saving it").clicked() {
+                        self.dev.edit = None;
+                    }
+                    if tidy_ui::button(ui, "Reset", Button::Normal).on_hover_text("Back to the layout in the profile").clicked() {
+                        self.dev.default_layout();
+                    }
+                    if tidy_ui::button(ui, "Cancel", Button::Normal).clicked() {
+                        if let Some(e) = self.dev.edit.take() {
+                            (self.dev.layout, self.dev.widths) = e.before;
+                        }
+                    }
+                });
+            });
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Editing layout").strong());
-                ui.label(RichText::new("Drag cards by ⠿ · drag the bars between columns to resize").color(C_TIME()));
-                ui.separator();
-                if ui.button("➕ Column").clicked() {
+                if tidy_ui::icon_button(ui, Glyph::Plus, "Column", Button::Normal).clicked() {
                     self.dev.layout.push(Vec::new());
                     self.dev.widths.push(1.0);
                 }
-                ui.separator();
                 // hidden cards
                 let shown: BTreeSet<String> = self.dev.layout.iter().flatten().cloned().collect();
                 let mut hidden: Vec<(String, String)> = Vec::new();
@@ -252,41 +230,21 @@ impl App {
                         hidden.push((id.to_string(), format!("{name} (built-in)")));
                     }
                 }
-                if !hidden.is_empty() {
-                    ui.label("Add:");
-                }
                 for (id, name) in hidden {
-                    if ui.small_button(format!("+ {name}")).clicked() {
+                    if tidy_ui::icon_button(ui, Glyph::Plus, &name, Button::Quiet).on_hover_text("Add this card").clicked() {
                         let ci = (0..self.dev.layout.len()).min_by_key(|i| self.dev.layout[*i].len()).unwrap_or(0);
                         self.dev.layout[ci].push(id);
                     }
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Cancel").clicked() {
-                        if let Some(e) = self.dev.edit.take() {
-                            (self.dev.layout, self.dev.widths) = e.before;
-                        }
-                    }
-                    if ui.button("Reset").on_hover_text("Back to the layout in the profile").clicked() {
-                        self.dev.default_layout();
-                    }
-                    let can_save = self.dev.path.is_some() && self.dev.profile.is_some();
-                    if ui.add_enabled(can_save, egui::Button::new(RichText::new("💾 Save to profile").strong())).on_hover_text("Write this layout into the profile's [layout] section").clicked() {
-                        acts.push(Act::SaveLayout);
-                    }
-                    if ui.button("Done").on_hover_text("Keep this layout for now without saving it").clicked() {
-                        self.dev.edit = None;
-                    }
-                });
             });
         });
     }
 
     fn columns_ui(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
         if self.dev.profile.is_none() && self.dev.layout.iter().flatten().all(|c| c.starts_with('@')) && self.dev.edit.is_none() {
-            ui.add_space(10.0);
-            ui.label(RichText::new("Load a device profile to decode your own protocol.").size(16.0));
-            ui.label(
+            tidy_ui::title(ui, "Load a device profile to decode your own protocol");
+            tidy_ui::note(
+                ui,
                 "A profile is a .toml file that names your CAN messages and signals, the node numbering, the commands your \
                  boards understand, the values you want to send with sliders, test sequences and the cards on this page. \
                  See profiles/README.md in the repository; profiles/bldc-driver.toml is a complete example.",
@@ -316,10 +274,12 @@ impl App {
                 // nothing in a column may draw into the next one
                 ui.set_clip_rect(rect.intersect(ui.clip_rect()));
                 egui::ScrollArea::vertical().id_salt(("dash_col", ci)).auto_shrink([false, false]).show(ui, |ui| {
+                    // clear of the bar
+                    ui.set_max_width(ui.available_width() - 8.0);
                     if editing {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("Column {}", ci + 1)).small().color(C_TIME()));
-                            if ncols > 1 && ui.small_button("✖ remove column").clicked() {
+                            look::small(ui, &format!("Column {}", ci + 1), Tone::Dim);
+                            if ncols > 1 && look::mark(ui, look::Mark::Close, "Remove this column").clicked() {
                                 let moved = std::mem::take(&mut self.dev.layout[ci]);
                                 let to = if ci > 0 { ci - 1 } else { 1 };
                                 self.dev.layout[to].extend(moved);
@@ -330,10 +290,9 @@ impl App {
                     for title in &cards {
                         let r = self.card_ui(ui, title, acts);
                         card_rects.push((ci, title.clone(), r));
-                        ui.add_space(8.0);
                     }
                     if editing && cards.is_empty() {
-                        ui.label(RichText::new("Empty column — drop cards here").color(C_TIME()));
+                        tidy_ui::note(ui, "Empty column: drop cards here.");
                     }
                 });
             });
@@ -358,7 +317,8 @@ impl App {
             let r = col_rects[ci];
             let bar = egui::Rect::from_min_max(egui::pos2(r.right() + 2.0, r.top()), egui::pos2(r.right() + gap - 2.0, r.bottom()));
             let resp = ui.interact(bar, ui.scope_id().with(("colbar", ci)), Sense::drag());
-            let col = if resp.hovered() || resp.dragged() { C_INFO() } else { th((210, 200, 170), (90, 80, 60)) };
+            let t = Theme::of(ui.ctx());
+            let col = if resp.hovered() || resp.dragged() { t.accent } else { t.border };
             ui.painter().rect_filled(bar, 3.0, col);
             if resp.hovered() || resp.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -378,15 +338,7 @@ impl App {
         let (ci, idx) = drop_target(&col_rects, &card_rects, &dragging, pos, gap);
         let others: Vec<&(usize, String, egui::Rect)> = card_rects.iter().filter(|(c, t, _)| *c == ci && *t != dragging).collect();
         let y = if idx == 0 { others.first().map(|o| o.2.top() - 4.0).unwrap_or(col_rects[ci].top() + 24.0) } else { others[idx - 1].2.bottom() + 4.0 };
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("can_bench_dnd")));
-        let cr = col_rects[ci];
-        painter.line_segment([egui::pos2(cr.left(), y), egui::pos2(cr.right(), y)], egui::Stroke::new(3.0, C_INFO()));
-        let label = self.card_label(&dragging);
-        let galley = painter.layout_no_wrap(label, egui::FontId::proportional(14.0), Color32::WHITE);
-        let r = egui::Rect::from_min_size(pos + egui::vec2(12.0, 4.0), galley.size() + egui::vec2(16.0, 8.0));
-        painter.rect_filled(r, 4.0, C_INFO());
-        painter.galley(r.min + egui::vec2(8.0, 4.0), galley, Color32::WHITE);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        look::dragged(ui, &self.card_label(&dragging), pos, col_rects[ci].x_range(), y);
         if ui.input(|i| i.pointer.any_released()) {
             move_card(&mut self.dev.layout, &dragging, ci, idx);
             if let Some(e) = &mut self.dev.edit {
@@ -401,59 +353,54 @@ impl App {
 
     /// Draws one card; returns its rectangle.
     fn card_ui(&mut self, ui: &mut egui::Ui, id: &str, acts: &mut Vec<Act>) -> egui::Rect {
+        let t = Theme::of(ui.ctx());
         let p = self.dev.profile.clone();
         let card: Option<Card> = p.as_ref().and_then(|p| p.cards.iter().find(|c| c.title == id).cloned());
         let builtin = id.starts_with('@');
         if card.is_none() && !builtin {
-            return ui.label(RichText::new(format!("(no card \"{id}\")")).color(C_ERR())).rect;
+            return look::text(ui, &format!("There is no card \"{id}\""), Tone::Error).rect;
         }
         let editing = self.dev.edit.is_some();
-        let color = card.as_ref().and_then(|c| c.color.as_deref()).and_then(parse_color);
+        let color = card.as_ref().and_then(|c| c.color.as_deref()).and_then(|c| parse_color(&t, c));
         let node = self.dev.card_node(id);
         let wc = Wc { card: id.to_string(), node, color, owner: id.to_string() };
         let collapsed = self.dev.collapsed.contains(id);
-        let resp = egui::Frame::new()
-            .fill(th((255, 255, 255), (32, 35, 42)))
-            .stroke(egui::Stroke::new(1.0, th((205, 212, 225), (60, 66, 78))))
-            .corner_radius(6.0)
-            .inner_margin(egui::Margin { left: 12, right: 8, top: 6, bottom: 8 })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+        let resp = tidy_ui::card(ui, None, |ui| {
                 ui.horizontal(|ui| {
                     if editing {
-                        let h = ui.add(egui::Label::new(RichText::new("⠿").size(18.0)).sense(Sense::drag())).on_hover_text("Drag to move");
-                        if h.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-                        }
-                        if h.drag_started() {
+                        if look::mark(ui, look::Mark::Grip, "Drag to move").drag_started() {
                             if let Some(e) = &mut self.dev.edit {
                                 e.drag = Some(id.to_string());
                             }
                         }
-                    } else if ui.small_button(if collapsed { "▶" } else { "▼" }).on_hover_text(if collapsed { "Expand" } else { "Collapse" }).clicked() {
-                        if collapsed {
-                            self.dev.collapsed.remove(id);
-                        } else {
-                            self.dev.collapsed.insert(id.to_string());
+                    } else {
+                        let (arrow, name) = if collapsed { (look::Mark::Right, "Expand") } else { (look::Mark::Down, "Collapse") };
+                        if look::mark(ui, arrow, name).clicked() {
+                            if collapsed {
+                                self.dev.collapsed.remove(id);
+                            } else {
+                                self.dev.collapsed.insert(id.to_string());
+                            }
                         }
                     }
-                    ui.label(RichText::new(self.card_label(id)).strong().size(15.0).color(color.unwrap_or(th((40, 70, 140), (130, 170, 240)))));
+                    let title = Words { size: size::TITLE, strong: true, ..Words::new(&t) };
+                    look::words(ui, &self.card_label(id), title);
                     if let (Some(c), Some(p)) = (&card, &p) {
                         if c.node_select {
                             if let Some(nd) = &p.nodes {
-                                ui.label(RichText::new(nd.label.to_lowercase()).color(C_TIME()));
+                                look::text(ui, &nd.label.to_lowercase(), Tone::Dim);
                                 let mut n = node;
-                                if ui.add(egui::DragValue::new(&mut n).range(nd.min..=nd.max).speed(0.1)).changed() {
+                                if look::number(ui, egui::DragValue::new(&mut n).range(nd.min..=nd.max).speed(0.1), 48.0).changed() {
                                     self.dev.card_nodes.insert(id.to_string(), n);
                                 }
                             }
                         } else if c.node.is_some() && p.nodes.is_some() {
-                            ui.label(RichText::new(format!("node {node}")).color(C_TIME()));
+                            look::text(ui, &format!("node {node}"), Tone::Dim);
                         }
                     }
                     if editing {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("✖").on_hover_text("Hide this card (add it back from the bar above)").clicked() {
+                            if look::mark(ui, look::Mark::Close, "Hide this card (add it back from the bar above)").clicked() {
                                 for col in &mut self.dev.layout {
                                     col.retain(|t| t != id);
                                 }
@@ -486,7 +433,7 @@ impl App {
             .response;
         if let Some(c) = color {
             let r = resp.rect;
-            ui.painter().rect_filled(egui::Rect::from_min_max(r.left_top() + egui::vec2(1.0, 6.0), egui::pos2(r.left() + 5.0, r.bottom() - 6.0)), 2.0, c);
+            ui.painter().rect_filled(egui::Rect::from_min_max(r.left_top() + egui::vec2(1.0, 12.0), egui::pos2(r.left() + 5.0, r.bottom() - 12.0)), 2.0, c);
         }
         resp.rect
     }
@@ -512,61 +459,53 @@ impl App {
                 }
             }
             let v = if seq { &mut self.dev.seq_args[idx][ai] } else { &mut self.dev.args[idx][ai] };
-            arg_input(ui, v, a, labels, ui.scope_id().with(("arg", seq, idx, ai, node)));
+            arg_input(ui, v, a, labels);
         }
     }
 
     fn widget_ui(&mut self, ui: &mut egui::Ui, w: &WidgetDef, wc: &Wc, acts: &mut Vec<Act>) {
         let p = self.dev.profile.clone().unwrap();
+        let th = Theme::of(ui.ctx());
         match w {
             WidgetDef::Text { text, large, small, strong, color, stale_ms, stale_text } => {
                 let (t, stale) = match self.fill(text, wc.node, *stale_ms) {
                     Some(t) => (t, false),
                     None => (stale_text.clone().unwrap_or_else(|| self.fill(text, wc.node, None).unwrap_or_default()), true),
                 };
-                let mut rt = RichText::new(t);
-                if *large {
-                    rt = rt.size(22.0).strong();
-                }
-                if *small {
-                    rt = rt.small();
-                }
-                if *strong {
-                    rt = rt.strong();
-                }
-                rt = if stale { rt.color(C_TIME()) } else if let Some(c) = color.as_deref().and_then(parse_color) { rt.color(c) } else { rt };
-                ui.label(rt);
+                let mut look = Words::new(&th);
+                look.strong = *strong || *large;
+                look.size = if *large { size::HEADING + 2.0 } else if *small { size::SMALL } else { size::BODY };
+                look.ink = if stale { th.dim } else { color.as_deref().and_then(|c| parse_color(&th, c)).unwrap_or(th.text) };
+                look::words(ui, &t, look);
             }
             WidgetDef::Value { signal, label, large, stale_ms } => {
                 let (t, alarm, fresh) = match self.sig_text(signal, wc.node) {
                     Some((t, a, age, _)) => (t, a, stale_ms.is_none_or(|s| age.as_millis() as u64 <= s)),
-                    None => ("–".into(), false, false),
+                    None => ("\u{2013}".into(), false, false),
                 };
                 ui.horizontal(|ui| {
                     if let Some(l) = label {
-                        ui.label(RichText::new(l).color(C_TIME()));
+                        look::text(ui, l, Tone::Dim);
                     }
-                    let mut rt = RichText::new(if fresh { t } else { "–".into() }).monospace();
-                    if *large {
-                        rt = rt.size(24.0).strong();
-                    }
-                    rt = if !fresh { rt.color(C_TIME()) } else if alarm { rt.color(C_ERR()) } else { rt };
-                    ui.label(rt);
+                    let ink = if !fresh { th.dim } else if alarm { th.error } else { th.text };
+                    let size = if *large { size::HEADING + 4.0 } else { size::BODY };
+                    look::words(ui, if fresh { &t } else { "\u{2013}" }, Words { size, mono: true, strong: *large, ink });
                 });
             }
             WidgetDef::Badge { signal, label, colors, stale_ms } => {
                 ui.horizontal(|ui| {
                     if let Some(l) = label {
-                        ui.label(RichText::new(l).color(C_TIME()));
+                        look::text(ui, l, Tone::Dim);
                     }
                     match self.sig_text(signal, wc.node) {
                         Some((t, alarm, age, _)) if stale_ms.is_none_or(|s| age.as_millis() as u64 <= s) => {
-                            let bg = colors.get(&t).and_then(|c| parse_color(c)).unwrap_or(if alarm { parse_color("red").unwrap() } else { th((225, 228, 235), (60, 64, 72)) });
-                            badge(ui, &t, bg);
+                            match colors.get(&t).and_then(|c| parse_color(&th, c)) {
+                                Some(fill) => look::tag(ui, &t, fill),
+                                None if alarm => look::tag(ui, &t, th.error),
+                                None => look::chip(ui, &t, Tone::Plain),
+                            };
                         }
-                        _ => {
-                            badge(ui, "–", th((235, 236, 240), (50, 53, 60)));
-                        }
+                        _ => _ = look::chip(ui, "\u{2013}", Tone::Dim),
                     }
                 });
             }
@@ -577,19 +516,18 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     for (name, alarm) in def.map(|d| d.flag_list()).unwrap_or_default() {
                         let on = set.contains(&name);
-                        let bg = if !on { th((238, 239, 243), (48, 51, 58)) } else if alarm { parse_color("red").unwrap() } else { parse_color("blue").unwrap() };
                         if on {
-                            badge(ui, &name, bg);
+                            look::tag(ui, &name, if alarm { th.error } else { th.accent });
                         } else {
-                            chip(ui, RichText::new(&name).color(C_TIME()), bg);
+                            look::chip(ui, &name, Tone::Dim);
                         }
                     }
                 });
             }
             WidgetDef::Online { online, offline } => {
                 let alive = self.dev.is_alive(wc.node);
-                let (t, c) = if alive { (online.clone().unwrap_or_else(|| "online".into()), "green") } else { (offline.clone().unwrap_or_else(|| "no status".into()), "red") };
-                badge(ui, &t, parse_color(c).unwrap());
+                let word = if alive { online.as_deref().unwrap_or("online") } else { offline.as_deref().unwrap_or("no status") };
+                tidy_ui::status(ui, if alive { Status::Good } else { Status::Error }, word);
             }
             WidgetDef::Ids { messages } => {
                 let parts: Vec<String> = messages
@@ -601,7 +539,7 @@ impl App {
                         Err(_) => format!("{m} ?"),
                     })
                     .collect();
-                ui.label(RichText::new(parts.join(" · ")).small().color(C_TIME()));
+                look::small(ui, &parts.join(", "), Tone::Dim);
             }
             WidgetDef::Slider { output, signal, label, presets, send_toggle } => {
                 let Some(oi) = p.outputs.iter().position(|o| &o.name == output) else { return };
@@ -614,18 +552,19 @@ impl App {
                 let period = p.outputs[oi].period_ms;
                 let is_open = self.is_open;
                 let mut body = |ui: &mut egui::Ui| {
-                    if *send_toggle && ui.add_enabled(is_open || driven, egui::Checkbox::new(&mut driven, RichText::new("Send").strong())).on_hover_text(format!("Send {output} to this node every {period} ms")).changed() {
+                    if *send_toggle && look::tick_enabled(ui, is_open || driven, &mut driven, "Send").on_hover_text(format!("Send {output} to this node every {period} ms")).changed() {
                         acts.push(Act::Output(oi, n, None, Some(driven)));
                     }
-                    let (lo, hi) = (sdef.min.unwrap_or(-100.0), sdef.max.unwrap_or(100.0));
-                    ui.spacing_mut().slider_width = (ui.available_width() - 150.0).clamp(120.0, 360.0);
-                    let text = label.clone().unwrap_or_else(|| format!("{} {}", sdef.name, sdef.unit));
-                    if ui.add(egui::Slider::new(&mut vals[si], lo..=hi).text(text).fixed_decimals(sdef.decimals().min(4)).clamping(egui::SliderClamping::Always)).changed() {
+                    let range = sdef.min.unwrap_or(-100.0)..=sdef.max.unwrap_or(100.0);
+                    let name = label.as_deref().unwrap_or(&sdef.name);
+                    let width = (ui.available_width() - 200.0).clamp(120.0, 360.0);
+                    if look::linear(ui, name, &mut vals[si], range, sdef.decimals().min(4), &sdef.unit, width).changed() {
                         acts.push(Act::Output(oi, n, Some(vals.clone()), None));
                     }
+                    look::text(ui, name, Tone::Dim);
                     for v in presets {
                         let t = if *v == 0.0 { "0".to_string() } else { format!("{v:+}") };
-                        if ui.small_button(t).on_hover_text(format!("Set to {v}")).clicked() {
+                        if tidy_ui::button(ui, &t, Button::Normal).on_hover_text(format!("Set to {v}")).clicked() {
                             let mut nv = vals.clone();
                             nv[si] = *v;
                             acts.push(Act::Output(oi, n, Some(nv), None));
@@ -640,8 +579,9 @@ impl App {
                 }
             }
             WidgetDef::Button { label, command, sequence, open, action, output, confirm, inputs, danger } => {
+                let text = label.clone().or_else(|| command.clone()).or_else(|| sequence.clone()).or_else(|| open.clone().map(|o| format!("{o}\u{2026}"))).unwrap_or_else(|| action.clone().unwrap_or_default());
+                look::keep_together(ui, look::button_width(ui, &text));
                 ui.horizontal(|ui| {
-                    let text = label.clone().or_else(|| command.clone()).or_else(|| sequence.clone()).or_else(|| open.clone().map(|o| format!("{o}…"))).unwrap_or_else(|| action.clone().unwrap_or_default());
                     let running_this = sequence.as_ref().is_some_and(|s| self.dev.running.as_ref().is_some_and(|r| &r.name == s));
                     let enabled = match (command, sequence, open, action) {
                         (Some(_), _, _, _) => self.is_open,
@@ -649,11 +589,8 @@ impl App {
                         (_, _, _, Some(a)) if a == "abort" => self.dev.running.is_some(),
                         _ => true,
                     };
-                    let mut b = egui::Button::new(RichText::new(if running_this { format!("⏳ {text}") } else { text.clone() }).strong().color(if *danger { Color32::WHITE } else { ui.visuals().text_color() }));
-                    if *danger {
-                        b = b.fill(parse_color("red").unwrap());
-                    }
-                    let mut r = ui.add_enabled(enabled, b);
+                    let text = if running_this { format!("Running: {text}") } else { text };
+                    let mut r = if *danger { look::danger(ui, enabled, &text) } else { tidy_ui::button_enabled(ui, enabled, &text, Button::Normal) };
                     let help = command.as_ref().and_then(|c| p.commands.iter().find(|x| &x.name == c)).map(|c| c.help.clone()).or_else(|| sequence.as_ref().and_then(|s| p.sequences.iter().find(|x| &x.name == s)).map(|s| s.help.clone())).unwrap_or_default();
                     if !help.is_empty() {
                         r = r.on_hover_text(help);
@@ -700,7 +637,7 @@ impl App {
             WidgetDef::Link { output, label } => {
                 if let Some(oi) = p.outputs.iter().position(|o| &o.name == output) {
                     let mut on = self.dev.linked.contains(&oi);
-                    if ui.checkbox(&mut on, label.clone().unwrap_or_else(|| format!("Link {output} sliders + Send"))).on_hover_text("Moving one slider (or Send) moves them all").changed() {
+                    if look::tick(ui, &mut on, label.as_deref().unwrap_or(&format!("Link {output} sliders and Send"))).on_hover_text("Moving one slider (or Send) moves them all").changed() {
                         if on {
                             self.dev.linked.insert(oi);
                         } else {
@@ -711,9 +648,9 @@ impl App {
             }
             WidgetDef::Plot { title, series, seconds, height, min_range, gap_ms } => {
                 if let Some(t) = title {
-                    ui.label(RichText::new(t).color(C_TIME()));
+                    look::text(ui, t, Tone::Dim);
                 }
-                let lines = self.expand_series(&p, series, wc);
+                let lines = self.expand_series(&th, &p, series, wc);
                 let id = format!("plot_{}_{}", wc.card, title.clone().unwrap_or_default());
                 self.draw_plot(ui, &id, &lines, *seconds, *height, *min_range, *gap_ms);
             }
@@ -733,7 +670,7 @@ impl App {
                     t += &format!(", gaps > {g} ms: {late}");
                     warn = late > 0;
                 }
-                ui.label(RichText::new(t).small().color(if warn { C_WARN() } else { C_TIME() }));
+                look::small(ui, &t, if warn { Tone::Warning } else { Tone::Dim });
             }
             WidgetDef::Row { widgets } => {
                 ui.horizontal_wrapped(|ui| {
@@ -758,12 +695,10 @@ impl App {
             }
             WidgetDef::Progress => {
                 if let Some((f, t)) = self.dev.running.as_ref().filter(|r| r.node == wc.node).and_then(|r| r.progress.clone()) {
-                    ui.add(egui::ProgressBar::new(f).text(if t.is_empty() { format!("{:.0} %", f * 100.0) } else { t }));
+                    progress(ui, f, &t, ui.available_width());
                 }
             }
-            WidgetDef::Separator => {
-                ui.separator();
-            }
+            WidgetDef::Separator => tidy_ui::rule(ui),
             WidgetDef::Bus => self.bus_widget(ui),
             WidgetDef::Nodes => self.nodes_card(ui),
             WidgetDef::Signals => self.signals_card(ui),
@@ -775,19 +710,19 @@ impl App {
     }
 
     /// (label, node, key, colour) per plotted line.
-    fn expand_series(&self, p: &Profile, series: &[crate::profile::SeriesDef], wc: &Wc) -> Vec<(String, Option<i64>, String, Color32)> {
+    fn expand_series(&self, t: &Theme, p: &Profile, series: &[crate::profile::SeriesDef], wc: &Wc) -> Vec<(String, Option<i64>, String, Color32)> {
         let mut out = Vec::new();
         let short = |k: &str| k.rsplit('.').next().unwrap_or(k).to_string();
         for (si, s) in series.iter().enumerate() {
             let per_node = p.nodes.is_some();
             let base = s.label.clone().unwrap_or_else(|| short(&s.signal));
-            let col = s.color.as_deref().and_then(parse_color);
+            let col = s.color.as_deref().and_then(|c| parse_color(t, c));
             match &s.node {
-                Some(NodeSel::Node(n)) => out.push((format!("{base} n{n}"), Some(*n), s.signal.clone(), col.unwrap_or(auto_color(si)))),
+                Some(NodeSel::Node(n)) => out.push((format!("{base} n{n}"), Some(*n), s.signal.clone(), col.unwrap_or(auto_color(t, si)))),
                 Some(NodeSel::Word(w)) if w == "cards" => {
                     for (i, c) in p.cards.iter().filter(|c| !c.popup && (c.node.is_some() || c.node_select)).enumerate() {
                         let n = self.dev.card_node(&c.title);
-                        let cc = c.color.as_deref().and_then(parse_color).or(col).unwrap_or(auto_color(i));
+                        let cc = c.color.as_deref().and_then(|c| parse_color(t, c)).or(col).unwrap_or(auto_color(t, i));
                         out.push((format!("{base} {}", c.title), Some(n), s.signal.clone(), cc));
                     }
                 }
@@ -795,12 +730,12 @@ impl App {
                     let mut nodes: Vec<Option<i64>> = self.dev.signals.keys().filter(|(_, k)| k == &s.signal).map(|(n, _)| *n).collect();
                     nodes.dedup();
                     for (i, n) in nodes.into_iter().enumerate() {
-                        out.push((format!("{base}{}", n.map(|n| format!(" n{n}")).unwrap_or_default()), n, s.signal.clone(), col.unwrap_or(auto_color(si + i))));
+                        out.push((format!("{base}{}", n.map(|n| format!(" n{n}")).unwrap_or_default()), n, s.signal.clone(), col.unwrap_or(auto_color(t, si + i))));
                     }
                 }
                 _ => {
                     let n = if per_node { Some(wc.node) } else { None };
-                    out.push((base, n, s.signal.clone(), col.or(wc.color).unwrap_or(auto_color(si))));
+                    out.push((base, n, s.signal.clone(), col.or(wc.color).unwrap_or(auto_color(t, si))));
                 }
             }
         }
@@ -821,6 +756,8 @@ impl App {
             .allow_scroll(false)
             .show_x(false)
             .y_axis_min_width(40.0)
+            // a faint grid: the lines are what matters
+            .grid_spacing(egui::Rangef::new(24.0, 700.0))
             .y_grid_spacer(egui_plot::log_grid_spacer(5))
             .x_axis_formatter(|m, _| if m.value.abs() < 1e-9 { "now".to_string() } else { format!("{:.0} s", m.value) });
         if let Some(r) = min_range {
@@ -863,31 +800,31 @@ impl App {
     }
 
     fn log_widget(&mut self, ui: &mut egui::Ui, height: f32) {
+        let th = Theme::of(ui.ctx());
         ui.horizontal(|ui| {
-            if ui.small_button("Clear log").clicked() {
+            if tidy_ui::button(ui, "Clear log", Button::Normal).clicked() {
                 self.dev.log.clear();
             }
-            if ui.small_button("Copy log").on_hover_text("Copy every line (with its time) to the clipboard. Right-click a line to copy just that one.").clicked() {
+            if tidy_ui::button(ui, "Copy log", Button::Normal).on_hover_text("Copy every line (with its time) to the clipboard. Right-click a line to copy just that one.").clicked() {
                 let all: String = self.dev.log.iter().map(|l| format!("{}  {}\n", l.t, l.text)).collect();
                 ui.ctx().copy_text(all);
             }
-            ui.label(RichText::new(format!("{} lines", self.dev.log.len())).small().color(C_TIME()));
+            look::small(ui, &format!("{} lines", self.dev.log.len()), Tone::Dim);
         });
-        egui::Frame::new().fill(th((250, 251, 253), (22, 24, 29))).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
-            let row_h = ui.text_style_height(&egui::TextStyle::Monospace) + 3.0;
+        tidy_ui::groove(ui, |ui| {
+            // lines of a log, not of controls
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let row_h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
+            ui.spacing_mut().interact_size.y = row_h;
             let n = self.dev.log.len();
             egui::ScrollArea::vertical().id_salt(ui.scope_id().with("log")).max_height(height).min_scrolled_height(height).stick_to_bottom(true).auto_shrink([false, false]).show_rows(ui, row_h, n, |ui, range| {
                 for l in &self.dev.log[range] {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&l.t).monospace().small().color(C_TIME()));
-                        let mut t = RichText::new(&l.text).monospace().color(l.kind.color());
-                        if l.kind == Kind::Note {
-                            t = t.strong();
-                        }
-                        // one line per entry (fixed row height); long ones end in … with the full text on hover
-                        let r = ui.add(egui::Label::new(t).truncate().sense(egui::Sense::click()));
+                        look::mono(ui, &l.t, Tone::Dim);
+                        // one line per entry (fixed row height); long ones end in \u{2026} with the full text on hover
+                        let r = look::log_line(ui, &l.text, l.kind.ink(&th));
                         let r = if r.hovered() && l.text.len() > 40 { r.on_hover_text(&l.text) } else { r };
-                        // the full line, also when it's cut off with …
+                        // the full line, also when it's cut off
                         r.context_menu(|ui| {
                             if ui.button("Copy line").clicked() {
                                 ui.ctx().copy_text(format!("{}  {}", l.t, l.text));
@@ -902,17 +839,17 @@ impl App {
 
     fn bus_widget(&mut self, ui: &mut egui::Ui) {
         let heard: Vec<String> = self.dev.heard.keys().filter(|n| self.dev.is_alive(**n)).map(|n| n.to_string()).collect();
-        let mut t = format!("Rx {} · Tx {} · bus errors {}", self.rx_count, self.tx_count, self.dev.bus_errors);
+        let mut t = format!("Received {}, sent {}, bus errors {}", self.rx_count, self.tx_count, self.dev.bus_errors);
         if !heard.is_empty() {
-            t += &format!(" · nodes heard: {}", heard.join(", "));
+            t += &format!("; nodes heard: {}", heard.join(", "));
         }
         if let Some(r) = &self.dev.running {
-            t += &format!(" · running: {}", r.name);
+            t += &format!("; running: {}", r.name);
         }
-        ui.label(RichText::new(t).small().color(C_TIME()));
+        look::small(ui, &t, Tone::Dim);
         let fighting: Vec<String> = self.dev.foreign.iter().filter(|(_, t)| t.elapsed() < Duration::from_secs(2)).map(|(id, _)| format!("0x{id:X}")).collect();
         if !fighting.is_empty() {
-            ui.label(RichText::new(format!("⚠ Another node also sends {} — it fights your output.", fighting.join(", "))).color(C_ERR()));
+            look::banner(ui, &format!("Another node also sends {}: it fights your output.", fighting.join(", ")), Tone::Error);
         }
     }
 
@@ -921,33 +858,36 @@ impl App {
     fn nodes_card(&mut self, ui: &mut egui::Ui) {
         let Some(p) = self.dev.profile.clone() else { return };
         let Some(nodes) = &p.nodes else {
-            ui.label(RichText::new("The profile has no [nodes] section.").color(C_TIME()));
+            tidy_ui::note(ui, "The profile has no [nodes] section.");
             return;
         };
         if self.dev.heard.is_empty() {
-            ui.label(RichText::new(if self.is_open { "No node heard yet." } else { "Open the adapter to see the nodes on the bus." }).color(C_TIME()));
+            tidy_ui::note(ui, if self.is_open { "No node heard yet." } else { "Open the adapter to see the nodes on the bus." });
             return;
         }
         let mut select = None;
         egui::ScrollArea::horizontal().id_salt(ui.scope_id().with("nodes_h")).show(ui, |ui| {
             egui::Grid::new(ui.scope_id().with("nodes")).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
-                ui.label(RichText::new(&nodes.label).strong());
-                ui.label(RichText::new("Seen").strong());
+                look::column(ui, &nodes.label);
+                look::column(ui, "Seen");
                 for c in &nodes.columns {
-                    ui.label(RichText::new(c.rsplit('.').next().unwrap_or(c)).strong()).on_hover_text(c);
+                    look::column(ui, c.rsplit('.').next().unwrap_or(c)).on_hover_text(c);
                 }
                 ui.end_row();
                 for (&n, &last) in &self.dev.heard {
                     let alive = self.dev.is_alive(n);
-                    if ui.selectable_label(self.dev.sel_node == n, RichText::new(format!("{n}")).strong()).on_hover_text("Select for commands").clicked() {
+                    if ui.selectable_label(self.dev.sel_node == n, n.to_string()).on_hover_text("Select for commands").clicked() {
                         select = Some(n);
                     }
-                    let (t, col) = if alive { ("● alive".to_string(), C_RX()) } else { (format!("● missing {:.1} s", last.elapsed().as_secs_f32()), C_ERR()) };
-                    ui.label(RichText::new(t).color(col));
+                    if alive {
+                        tidy_ui::status(ui, Status::Good, "alive");
+                    } else {
+                        tidy_ui::status(ui, Status::Error, &format!("missing {:.1} s", last.elapsed().as_secs_f32()));
+                    }
                     for c in &nodes.columns {
                         match self.dev.signals.get(&(Some(n), c.clone())) {
-                            Some(s) => ui.label(RichText::new(&s.text).monospace().color(if s.alarm { C_ERR() } else if alive { th((20, 20, 20), (225, 225, 225)) } else { C_TIME() })),
-                            None => ui.label(RichText::new("–").color(C_TIME())),
+                            Some(s) => look::mono(ui, &s.text, if s.alarm { Tone::Error } else if alive { Tone::Plain } else { Tone::Dim }),
+                            None => look::text(ui, "\u{2013}", Tone::Dim),
                         };
                     }
                     ui.end_row();
@@ -963,19 +903,19 @@ impl App {
     fn outputs_card(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
         let Some(p) = self.dev.profile.clone() else { return };
         if p.outputs.is_empty() {
-            ui.label(RichText::new("The profile has no [[output]].").color(C_TIME()));
+            tidy_ui::note(ui, "The profile has no [[output]].");
             return;
         }
-        ui.label(RichText::new("Tick Send to transmit every period. Unticking or Esc sends each signal's stop value once.").small().color(C_TIME()));
+        tidy_ui::note(ui, "Tick Send to transmit every period. Unticking or Esc sends each signal's stop value once.");
         let range = p.node_range();
         for (oi, o) in p.outputs.iter().enumerate() {
             let m = &p.messages[o.message];
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&o.name).strong());
-                ui.label(RichText::new(format!("every {} ms", o.period_ms)).color(C_TIME()));
-                ui.label(RichText::new(format!("sent {}", self.dev.outputs[oi].sent)).monospace().color(C_TX()));
-                if ui.add_enabled(!self.dev.outputs[oi].nodes.is_empty(), egui::Button::new("⏹ Stop")).clicked() {
+                look::strong(ui, &o.name);
+                look::text(ui, &format!("every {} ms", o.period_ms), Tone::Dim);
+                look::text(ui, &format!("sent {}", self.dev.outputs[oi].sent), Tone::Info);
+                if tidy_ui::button_enabled(ui, !self.dev.outputs[oi].nodes.is_empty(), "Stop", Button::Normal).clicked() {
                     acts.push(Act::StopOutput(oi));
                 }
             });
@@ -990,15 +930,17 @@ impl App {
                 for n in show {
                     let mut drive = self.dev.outputs[oi].nodes.contains(&n);
                     let label = if m.per_node { format!("Send node {n}") } else { "Send".to_string() };
-                    if ui.add_enabled(self.is_open || drive, egui::Checkbox::new(&mut drive, label)).changed() {
+                    if look::tick_enabled(ui, self.is_open || drive, &mut drive, &label).changed() {
                         acts.push(Act::Output(oi, n, None, Some(drive)));
                     }
                     let mut vals = self.dev.values_for(oi, n);
                     let mut changed = false;
-                    ui.spacing_mut().slider_width = 220.0;
                     for (s, v) in m.signals.iter().zip(vals.iter_mut()) {
-                        let (lo, hi) = (s.min.unwrap_or(-100.0), s.max.unwrap_or(100.0));
-                        changed |= ui.add(egui::Slider::new(v, lo..=hi).text(format!("{} {}", s.name, s.unit)).fixed_decimals(s.decimals().min(4)).clamping(egui::SliderClamping::Always)).changed();
+                        let range = s.min.unwrap_or(-100.0)..=s.max.unwrap_or(100.0);
+                        ui.horizontal(|ui| {
+                            changed |= look::linear(ui, &s.name, v, range, s.decimals().min(4), &s.unit, 180.0).changed();
+                            look::text(ui, &s.name, Tone::Dim);
+                        });
                     }
                     if changed {
                         acts.push(Act::Output(oi, n, Some(vals), None));
@@ -1012,25 +954,23 @@ impl App {
     fn commands_card(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
         let Some(p) = self.dev.profile.clone() else { return };
         if p.commands.is_empty() {
-            ui.label(RichText::new("The profile has no [[command]].").color(C_TIME()));
+            tidy_ui::note(ui, "The profile has no [[command]].");
             return;
         }
         if let Some(nodes) = &p.nodes {
             ui.horizontal(|ui| {
-                ui.label(format!("Send to {}:", nodes.label.to_lowercase()));
+                look::text(ui, &format!("Send to {}", nodes.label.to_lowercase()), Tone::Dim);
+                let names: Vec<(i64, String)> = (nodes.min..=nodes.max).map(|n| (n, n.to_string())).collect();
                 let heard = &self.dev.heard;
-                egui::ComboBox::from_id_salt(ui.scope_id().with("cmd_node")).selected_text(self.dev.sel_node.to_string()).show_ui(ui, |ui| {
-                    for n in nodes.min..=nodes.max {
-                        let t = if heard.contains_key(&n) { format!("{n}  ●") } else { n.to_string() };
-                        ui.selectable_value(&mut self.dev.sel_node, n, t);
-                    }
-                });
+                let note = |n: &i64| if heard.contains_key(n) { "heard" } else { "" };
+                let choices: Vec<Choice<i64>> = names.iter().map(|(n, name)| Choice { note: note(n), ..Choice::new(*n, name) }).collect();
+                look::long_choice(ui, &nodes.label, &mut self.dev.sel_node, &choices, 130.0);
             });
         }
         let n = self.dev.sel_node;
         egui::Grid::new(ui.scope_id().with("commands")).spacing([10.0, 4.0]).show(ui, |ui| {
             for (ci, c) in p.commands.iter().enumerate() {
-                let mut b = ui.add_enabled(self.is_open, egui::Button::new(&c.name).min_size(egui::vec2(150.0, 0.0)));
+                let mut b = tidy_ui::button_enabled(ui, self.is_open, &c.name, Button::Normal);
                 if !c.help.is_empty() {
                     b = b.on_hover_text(&c.help);
                 }
@@ -1044,7 +984,7 @@ impl App {
                 ui.horizontal(|ui| {
                     self.inputs_ui(ui, &p, Some(c.name.as_str()), None, n, true);
                     if c.confirm {
-                        ui.label(RichText::new("asks first").small().color(C_TIME()));
+                        look::small(ui, "asks first", Tone::Dim);
                     }
                 });
                 ui.end_row();
@@ -1055,15 +995,16 @@ impl App {
     fn sequences_card(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>, wc: &Wc) {
         let Some(p) = self.dev.profile.clone() else { return };
         if p.sequences.is_empty() {
-            ui.label(RichText::new("The profile has no [[sequence]].").color(C_TIME()));
+            tidy_ui::note(ui, "The profile has no [[sequence]].");
             return;
         }
         let n = if wc.card.starts_with('@') { self.dev.sel_node } else { wc.node };
-        ui.label(RichText::new(format!("Runs on node {n} (choose it under Commands)")).small().color(C_TIME()));
+        tidy_ui::note(ui, &format!("Runs on node {n} (choose it under Commands)"));
         for (si, s) in p.sequences.iter().enumerate() {
             ui.horizontal(|ui| {
                 let running = self.dev.running.as_ref().is_some_and(|r| r.name == s.name);
-                let mut b = ui.add_enabled(self.is_open && self.dev.running.is_none(), egui::Button::new(if running { format!("⏳ {}", s.name) } else { s.name.clone() }).min_size(egui::vec2(150.0, 0.0)));
+                let name = if running { format!("Running: {}", s.name) } else { s.name.clone() };
+                let mut b = tidy_ui::button_enabled(ui, self.is_open && self.dev.running.is_none(), &name, Button::Normal);
                 if !s.help.is_empty() {
                     b = b.on_hover_text(&s.help);
                 }
@@ -1073,22 +1014,22 @@ impl App {
                 self.inputs_ui(ui, &p, None, Some(s.name.as_str()), n, true);
             });
         }
-        if ui.add_enabled(self.dev.running.is_some(), egui::Button::new("Abort")).clicked() {
+        if tidy_ui::button_enabled(ui, self.dev.running.is_some(), "Abort", Button::Normal).clicked() {
             acts.push(Act::Abort);
         }
     }
 
     fn signals_card(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.dev.filter).desired_width(160.0).hint_text("filter"));
-            ui.label(RichText::new("Tick a value to plot it in the Plot card.").small().color(C_TIME()));
+            tidy_ui::search(ui, &mut self.dev.filter, "Filter", 160.0);
+            look::small(ui, "Tick a value to plot it in the Plot card.", Tone::Dim);
         });
         let filter = self.dev.filter.to_lowercase();
         let mut toggles = Vec::new();
         egui::ScrollArea::vertical().id_salt(ui.scope_id().with("sigs")).max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
             egui::Grid::new(ui.scope_id().with("sigs_grid")).striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
                 for h in ["", "Node", "Signal", "Value", "Age"] {
-                    ui.label(RichText::new(h).strong());
+                    look::column(ui, h);
                 }
                 ui.end_row();
                 for (key, s) in &self.dev.signals {
@@ -1096,19 +1037,19 @@ impl App {
                         continue;
                     }
                     let mut on = self.dev.plot.contains(key);
-                    if ui.add_enabled(s.num.is_some() || !s.hist.is_empty(), egui::Checkbox::without_text(&mut on)).changed() {
+                    if ui.add_enabled(s.num.is_some() || !s.hist.is_empty(), |ui: &mut egui::Ui| look::tick_only(ui, &mut on, &key.1)).changed() {
                         toggles.push((key.clone(), on));
                     }
-                    ui.label(key.0.map(|n| n.to_string()).unwrap_or_else(|| "–".into()));
-                    let name = RichText::new(&key.1).monospace();
-                    ui.label(if s.tx { name.color(C_TX()) } else { name });
-                    ui.label(RichText::new(&s.text).monospace().color(if s.alarm { C_ERR() } else if s.tx { C_TX() } else { C_INFO() }));
-                    ui.label(RichText::new(format!("{:.1} s", s.last.elapsed().as_secs_f32())).small().color(C_TIME()));
+                    ui.label(key.0.map(|n| n.to_string()).unwrap_or_else(|| "\u{2013}".into()));
+                    let tone = if s.tx { Tone::Info } else { Tone::Plain };
+                    look::mono(ui, &key.1, tone);
+                    look::mono(ui, &s.text, if s.alarm { Tone::Error } else { tone });
+                    look::small(ui, &format!("{:.1} s", s.last.elapsed().as_secs_f32()), Tone::Dim);
                     ui.end_row();
                 }
             });
             if self.dev.signals.is_empty() {
-                ui.label(RichText::new("No decoded frames yet.").color(C_TIME()));
+                tidy_ui::note(ui, "No decoded frames yet.");
             }
         });
         for (k, on) in toggles {
@@ -1121,25 +1062,27 @@ impl App {
     }
 
     fn ticked_plot(&mut self, ui: &mut egui::Ui) {
+        let t = Theme::of(ui.ctx());
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.dev.follow, "Follow").on_hover_text("Off: drag and zoom freely");
-            ui.add_enabled(self.dev.follow, egui::DragValue::new(&mut self.dev.plot_secs).range(1.0..=HISTORY_SECS).suffix(" s").speed(0.5)).on_hover_text("Time window");
-            if ui.button("Clear plot").clicked() {
+            look::tick(ui, &mut self.dev.follow, "Follow").on_hover_text("Off: drag and zoom freely");
+            let window = egui::DragValue::new(&mut self.dev.plot_secs).range(1.0..=HISTORY_SECS).suffix(" s").speed(0.5);
+            ui.add_enabled(self.dev.follow, |ui: &mut egui::Ui| look::number(ui, window, 70.0)).on_hover_text("Time window");
+            if tidy_ui::button(ui, "Clear plot", Button::Normal).clicked() {
                 self.dev.plot.clear();
             }
-            if ui.button("💾 CSV").on_hover_text("Save the plotted signals' history").clicked() {
+            if tidy_ui::button(ui, "Save CSV", Button::Normal).on_hover_text("Save the plotted signals' history").clicked() {
                 self.save_csv();
             }
         });
         if self.dev.plot.is_empty() {
-            ui.label(RichText::new("Tick values in the Signals card to plot them here.").small().color(C_TIME()));
+            tidy_ui::note(ui, "Tick values in the Signals card to plot them here.");
         }
         let lines: Vec<(String, Option<i64>, String, Color32)> = self
             .dev
             .plot
             .iter()
             .enumerate()
-            .map(|(i, (n, k))| (n.map(|n| format!("{k} n{n}")).unwrap_or_else(|| k.clone()), *n, k.clone(), auto_color(i)))
+            .map(|(i, (n, k))| (n.map(|n| format!("{k} n{n}")).unwrap_or_else(|| k.clone()), *n, k.clone(), auto_color(&t, i)))
             .collect();
         if self.dev.follow {
             let secs = self.dev.plot_secs;
@@ -1183,11 +1126,16 @@ impl App {
         for (i, (title, node, owner)) in popups.iter().enumerate() {
             let Some(card) = p.cards.iter().find(|c| &c.title == title) else { continue };
             let mut open = true;
-            let wc = Wc { card: title.clone(), node: *node, color: card.color.as_deref().and_then(parse_color), owner: owner.clone().unwrap_or_else(|| title.clone()) };
-            egui::Window::new(format!("{title} — node {node}")).id(egui::Id::unique(("can_bench_popup", title))).open(&mut open).resizable(true).default_width(460.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-                for w in &card.widgets {
-                    self.widget_ui(ui, w, &wc, acts);
-                }
+            let wc = Wc { card: title.clone(), node: *node, color: card.color.as_deref().and_then(|c| parse_color(&Theme::of(ctx), c)), owner: owner.clone().unwrap_or_else(|| title.clone()) };
+            let middle = ctx.content_rect();
+            let window = egui::Window::new(title).id(egui::Id::unique(("can_bench_popup", title))).frame(look::floating(ctx)).title_bar(false).resizable(true);
+            window.default_size([460.0, middle.height() - 80.0]).max_height(middle.height() - 80.0).pivot(egui::Align2::CENTER_CENTER).default_pos(middle.center()).show(ctx, |ui| {
+                open = !look::floating_title(ui, &format!("{title}, node {node}"));
+                egui::ScrollArea::vertical().max_height(middle.height() - 150.0).show(ui, |ui| {
+                    for w in &card.widgets {
+                        self.widget_ui(ui, w, &wc, acts);
+                    }
+                });
             });
             if !open {
                 close.push(i);
@@ -1214,17 +1162,18 @@ impl App {
             Confirm::Text(t, _) => (t.clone(), String::new()),
         };
         let mut answer = None;
-        egui::Window::new("Confirm").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.label(RichText::new(&title).strong());
+        egui::Window::new("Confirm").frame(look::floating(ctx)).order(egui::Order::Foreground).title_bar(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_width(420.0);
+            look::strong(ui, &title);
             if !body.is_empty() {
-                ui.label(body);
+                tidy_ui::note(ui, &body);
             }
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("OK").clicked() {
+                if tidy_ui::button(ui, "OK", Button::Primary).clicked() {
                     answer = Some(true);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if tidy_ui::button(ui, "Cancel", Button::Normal).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     answer = Some(false);
                 }
             });
@@ -1447,16 +1396,19 @@ mod tests {
 }
 
 /// One argument: its label (unless `label` is false), then a drop-down (choices) or a number box with its unit.
-fn arg_input(ui: &mut egui::Ui, v: &mut f64, a: &Arg, label: bool, id: egui::Id) {
+fn arg_input(ui: &mut egui::Ui, v: &mut f64, a: &Arg, label: bool) {
     if label {
-        ui.label(RichText::new(&a.label).color(C_TIME()));
+        look::text(ui, &a.label, Tone::Dim);
     }
     if !a.choices.is_empty() {
-        egui::ComboBox::from_id_salt(id).selected_text(a.value_text(*v)).show_ui(ui, |ui| {
-            for (x, t) in &a.choices {
-                ui.selectable_value(v, *x, t);
-            }
-        });
+        let mut choices: Vec<Choice<f64>> = a.choices.iter().map(|(x, t)| Choice::new(*x, t)).collect();
+        let shown = a.value_text(*v);
+        if !a.choices.iter().any(|(x, _)| x == v) {
+            choices.push(Choice { enabled: false, ..Choice::new(*v, &shown) });
+        }
+        // as wide as its longest name needs, about
+        let longest = choices.iter().map(|c| c.name.chars().count()).max().unwrap_or(0);
+        look::long_choice(ui, &a.label, v, &choices, (longest as f32 * 7.5 + 44.0).clamp(90.0, 240.0));
         return;
     }
     let whole = a.decimals == Some(0) || (a.decimals.is_none() && [Some(a.default), a.min, a.max].iter().flatten().all(|x| x.fract() == 0.0));
@@ -1472,5 +1424,7 @@ fn arg_input(ui: &mut egui::Ui, v: &mut f64, a: &Arg, label: bool, id: egui::Id)
     if !a.unit.is_empty() {
         d = d.suffix(format!(" {}", a.unit));
     }
-    ui.add(d);
+    let digits = 10 + a.unit.chars().count();
+    look::number(ui, d, (digits as f32 * 6.5).max(72.0));
 }
+

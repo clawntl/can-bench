@@ -922,7 +922,7 @@ fn fw_task(task: FwTask, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, String)) -
 pub const FIRMWARE_REPO: &str = "clawntl/CANable-2.5-firmware-Slcan-and-Candlelight";
 
 fn github_json(url: &str) -> Result<serde_json::Value, String> {
-    let body = crate::update::http()
+    let body = crate::net::http()
         .get(url)
         .header("Accept", "application/vnd.github+json")
         .call()
@@ -995,7 +995,7 @@ fn download_latest(dir: &PathBuf, log: &dyn Fn(String, u8), prog: &dyn Fn(f32, S
     let n = files.len();
     for (i, (name, url)) in files.iter().enumerate() {
         prog(i as f32 / n as f32, format!("Downloading {name}"));
-        let bytes = crate::update::http()
+        let bytes = crate::net::http()
             .get(url)
             .call()
             .map_err(|e| format!("Download of {name} failed: {e}"))?

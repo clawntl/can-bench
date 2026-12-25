@@ -1,7 +1,8 @@
 # CAN Bench
 
 Native CAN bus terminal, device dashboard and firmware updater for CANable 2.5 adapters
-(Candlelight over USB, Slcan over serial). Rust + egui/eframe. Windows, Linux (incl. Arch /
+(Candlelight over USB, Slcan over serial). Rust + egui/eframe, look and packaging by
+[tidy-kit](https://github.com/clawntl/tidy-kit). Windows, Linux (incl. Arch /
 CachyOS package) and macOS. Licensed AGPL-3.0-or-later.
 
 ## Build and test
@@ -22,16 +23,19 @@ To check Windows-only code from Linux: `cargo check --target x86_64-pc-windows-g
 (needs `gcc-mingw-w64-x86-64`).
 
 To see a UI change, take a screenshot instead of guessing (headless: wrap in `xvfb-run -a`):
-`./target/debug/can-bench --demo --open --profile ../profiles/bldc-driver.toml --device --shot-delay 3000 --screenshot out.png`.
-Other start flags (`--firmware`, `--updates`, `--dark`, `--popup`, …) are listed in
+`./target/debug/can-bench --demo --open --profile ../profiles/bldc-driver.toml --device --after 3 --screenshot out.png`.
+Other start flags (`--firmware`, `--updates`, `--look dark`, `--popup`, …) are listed in
 `docs/user-guide.md`; the commands that make `docs/images` are in `docs/development.md`.
 
 ## Layout
 
 See `docs/development.md` for the full map and the thread model. Key points:
 
-- `app/src/app.rs` is the window (Terminal + Firmware pages, header, Updates window);
-  `app/src/app/devtab.rs` + `dash.rs` are the Device page.
+- `app/src/app.rs` is the window's state and logic; the pages are in `app/src/app/`: `shell.rs`
+  (list of pages, status bar, Settings), `terminal.rs`, `firmware.rs`, and `devtab.rs` + `dash.rs` (Device).
+- **The look is tidy-kit's**: use `tidy_ui` controls, and `look.rs` for what it lacks. No colours, fonts or
+  emoji in the pages (a test checks the first two). Sunk = holds a value, raised = to press, blue =
+  chosen or the main action.
 - The window never touches USB: `device.rs` runs one worker thread per open adapter
   (`Cmd` in, `Ev` out). Periodic frames are scheduled in that thread (`periodic.rs`).
 - **Protocol code is not in this repo**: it is the crate `canable25` in the firmware fork's `Rust/`
@@ -42,16 +46,12 @@ See `docs/development.md` for the full map and the thread model. Key points:
 - `profile.rs` = device profile TOML schema/decoder; its reference is `profiles/README.md` —
   keep them in step. Unit tests load `profiles/bldc-driver.toml` and every complete README
   example, so a broken example fails `cargo test`.
-- `update.rs` = in-app updater; `device::FIRMWARE_REPO` = where firmware is downloaded from.
+- `device::FIRMWARE_REPO` = where firmware is downloaded from.
 
 ## Coupling to watch
 
-- **Release asset names** are read by `update.rs` (`Install::asset_suffix`): `-windows-x64-setup.exe`,
-  `-windows-x64.zip`, `-linux-x64.tar.gz`, `-x86_64.pkg.tar.zst`, `-macos-arm64.zip`, `-macos-x64.zip`.
-  Changing a name in `.github/workflows/build.yml` breaks updates for installed copies.
-- **Installation type** is detected from where the program runs (`unins000.exe` next to it,
-  under `/usr`, inside a `.app`). The Windows installer (`packaging/windows/can-bench.iss`)
-  waits for the `CanBench.Running` mutex created in `main.rs`; keep both names equal.
+- **`tidy.toml`** says what is packaged. Its `id`, `inno` and `running` find installed copies: never change
+  them. `CanBench.Running` is also in `main.rs`.
 - **Firmware** comes from the fork `clawntl/CANable-2.5-firmware-Slcan-and-Candlelight`
   (latest release's `.dfu` assets, else its `Binary Files` folder). The protocol code lives in that
   repo (`Rust/`), so firmware and protocol change together there; CAN Bench then updates the crate.
@@ -65,18 +65,14 @@ See `docs/development.md` for the full map and the thread model. Key points:
 - **Icons**: `packaging/linux/can-bench.svg` is the source; `packaging/windows/can-bench.ico` (embedded
   by `app/build.rs`), `packaging/macos/can-bench.icns` and `app/assets/icon-256.png` (window icon) are
   rendered from it.
-- The Arch `PKGBUILD` builds the checkout it lives in and reads the version from `app/Cargo.toml`.
 
 ## Releases
 
 Never tag or bump versions by hand. Add user-facing changes under `## Unreleased` in
 `CHANGELOG.md` as part of each change (written for users, not as a commit log). Releasing is
-Actions → **Release** → Run workflow (patch/minor/major/none): `tools/bump_version.py` bumps
-`app/Cargo.toml` + `Cargo.lock` and the changelog, commits to `main`, and `build.yml` publishes.
-`build.yml` runs on every push and builds everything (incl. installer and Arch package) but only
-publishes when called by the Release workflow for a version without a tag. Pushes to other branches
-than `main` publish a pre-release `test-<branch>` (replaced each push; never "latest", so the updater
-ignores it) for testers and the firmware repo's `canable-hwtest`.
+Actions → **Build** → Run workflow (patch/minor/major/none): tidy-kit's workflow bumps `app/Cargo.toml` +
+`Cargo.lock` and the changelog, commits to `main` and publishes. On every push it tests and makes all
+files (as artifacts of the run) but publishes nothing.
 
 ## Conventions
 

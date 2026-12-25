@@ -22,10 +22,5 @@ reference/
 craft.json
 app/shots/
 
-# makepkg output (packaging/arch)
-packaging/arch/src/
-packaging/arch/pkg/
-packaging/arch/*.pkg.tar.*
-.ci-cargo/
 # local [patch] of the canable25 crate (see docs/development.md)
 app/.cargo/

@@ -48,11 +48,12 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
 
 **Updates itself**
 - Checks GitHub for a new CAN Bench release at start; one click downloads and installs it
-  (Windows installer, portable zip/tarball, Arch package via pacman, macOS app)
+  (Windows installer, portable zip/tarball, Arch and Debian packages, macOS app)
+- Light and dark, like your desktop or as you choose
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/edit-layout.png" alt="Edit layout mode: drag handles, column resize bars and the Add palette"></td>
+<td width="50%"><img src="docs/images/edit-layout.png" alt="Edit layout mode: drag handles, column resize bars and the cards to add"></td>
 <td width="50%"><img src="docs/images/settings-popup.png" alt="A Settings popup card opened from a motor card"></td>
 </tr>
 <tr>
@@ -74,9 +75,10 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
 1. Download CAN Bench for your system from the
    **[Releases](https://github.com/clawntl/can-bench/releases)** page:
    Windows `…-setup.exe` (or the portable zip), Arch / CachyOS `…-x86_64.pkg.tar.zst`
-   (`sudo pacman -U can-bench-*.pkg.tar.zst`), other Linux `…-linux-x64.tar.gz` plus the
+   (`sudo pacman -U can-bench-*.pkg.tar.zst`), Debian / Ubuntu `…_amd64.deb`
+   (`sudo apt install ./can-bench_*.deb`), other Linux `…-linux-x64.tar.gz` plus the
    [udev rules](packaging/linux/60-can-bench.rules), macOS `…-macos-*.zip` (right-click → Open the first time).
-2. Plug in your CANable, pick the baudrate, click **▶ Open**.
+2. Plug in your CANable, pick the baudrate, click **Open**.
 3. For your own protocol, write a [device profile](profiles/README.md) and load it on the **Device** page.
 
 **No adapter at hand?** Run `can-bench --demo`, open the *Demo bus*, and load
@@ -136,7 +138,7 @@ the Auto test and Bus-off test scripts.
 | Slcan (serial) | ✔ | ✔ `/dev/ttyACM*` | ✔ `/dev/cu.usbmodem*` |
 | Firmware update | ✔ | ✔ | ✔ |
 
-All builds — Windows (with the installer), Linux, the Arch package and both macOS builds — are compiled
+All builds — Windows (with the installer), Linux (with the Arch and Debian packages) and both macOS builds — are compiled
 and unit-tested on every push by [GitHub Actions](.github/workflows/build.yml). The Linux and macOS builds have not been tested with real adapters yet — reports welcome.
 
 ## Building from source
@@ -148,14 +150,15 @@ cargo run --release
 
 Requires a recent stable Rust. On Linux also install
 `pkg-config libudev-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev`.
-Arch / CachyOS: `cd packaging/arch && makepkg -si` builds and installs the package from your checkout.
-Releases are made from the Actions tab (*Release → Run workflow*) — see [development notes](docs/development.md#releases).
+The installer and the packages are made by [tidy-kit](https://github.com/clawntl/tidy-kit) from [`tidy.toml`](tidy.toml).
+Releases are made from the Actions tab (*Build → Run workflow*) — see [development notes](docs/development.md#releases).
 Changes are listed in the [changelog](CHANGELOG.md).
 
 ## Credits
 
 - CANable 2.5 firmware and its protocol: [ElmüSoft](https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight);
   CAN Bench uses the fork [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight)
+- Look, start-up, updates and installer: [tidy-kit](https://github.com/clawntl/tidy-kit)
 - GUI: [egui / eframe](https://github.com/emilk/egui) and [egui_plot](https://github.com/emilk/egui_plot); USB: [nusb](https://github.com/kevinmehall/nusb); scripting: [Rhai](https://rhai.rs)
 
 ## License

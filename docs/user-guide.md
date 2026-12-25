@@ -1,6 +1,7 @@
 # CAN Bench user guide
 
 - [Installing](#installing)
+- [Finding your way](#finding-your-way)
 - [Updating CAN Bench](#updating-can-bench)
 - [Connecting an adapter](#connecting-an-adapter)
 - [CAN Terminal page](#can-terminal-page)
@@ -22,11 +23,13 @@ Download the file for your system from the [Releases](https://github.com/clawntl
 | Windows | `can-bench-…-windows-x64-setup.exe` | Run the installer (no admin rights needed; *install for all users* is offered too), then start CAN Bench from the Start menu |
 | Windows, portable | `can-bench-…-windows-x64.zip` | Unpack, run `can-bench.exe` |
 | Arch Linux / CachyOS | `can-bench-…-x86_64.pkg.tar.zst` | `sudo pacman -U can-bench-*.pkg.tar.zst` — installs the program, a menu entry and the udev rules; replug the adapter |
+| Debian / Ubuntu | `can-bench_…_amd64.deb` | `sudo apt install ./can-bench_*.deb`, the same as for Arch |
 | Other Linux (x64) | `can-bench-…-linux-x64.tar.gz` | Unpack, install the udev rules (below), then run `./can-bench` |
 | macOS (Apple Silicon / Intel) | `can-bench-…-macos-arm64.zip` / `…-macos-x64.zip` | The app is not notarised: right-click **CAN Bench.app → Open** the first time |
 
-To build the Arch package yourself instead: clone the repository, then
-`cd packaging/arch && makepkg -si`.
+**Coming from version 0.3.9 or older with the Windows installer?** That version cannot start the new
+installer by itself: download it once from the Releases page and run it. It updates your installation in
+its folder and keeps your settings. Later updates work from inside CAN Bench again.
 
 ### Drivers and permissions
 
@@ -44,19 +47,27 @@ sudo udevadm control --reload && sudo udevadm trigger
 # then unplug and replug the adapter
 ```
 
+## Finding your way
+
+The list at the left has the pages: **CAN Terminal**, **Device** and **Firmware Update**, and **Settings**
+at the bottom. The bar at the bottom of the window is there on every page: whether the adapter is open and
+the state of the bus, frames received, sent and acknowledged, the bus load, and the running sequence.
+
+**Settings → General** has the theme (*System* follows the light or dark mode of your desktop) and the
+folder with the firmware files; **Settings → Updates** has the updates of CAN Bench.
+
 ## Updating CAN Bench
 
-CAN Bench asks GitHub for the latest release when it starts. When there is a newer one, the
-**CAN Bench updates** window opens by itself, and a green **⬆ Update to x.y.z** button stays in the
-top-right corner. Otherwise that corner shows **ⓘ vX.Y.Z · Updates**: click it to check by hand or to
-switch off the check at start. The window shows what is new; **Install** downloads the right file for
-how CAN Bench was installed:
+CAN Bench asks GitHub for the latest release when it starts. When there is a newer one, **Settings** in the
+list at the left gets a dot. **Settings → Updates** shows what is new and installs it, checks by hand,
+switches off the check at start, offers previews if you want them, and can install a certain version, also
+an older one. Everything that is sending stops first. What happens depends on how CAN Bench was installed:
 
 | Installed with | What Install does |
 |---|---|
 | Windows installer | Runs the new installer silently; CAN Bench closes and starts again |
 | Windows zip / Linux tar.gz | Replaces `can-bench(.exe)` in its folder, then **Restart now** |
-| Arch / CachyOS package | Installs the new package with `pkexec pacman -U` (asks for your password), then **Restart now** |
+| Arch / CachyOS and Debian / Ubuntu packages | Installs the new package with `pkexec pacman` or `apt-get` (asks for your password), then **Restart now** |
 | macOS | Replaces `CAN Bench.app`, then **Restart now** |
 
 If the folder is not writable (for example a zip unpacked into `Program Files`), use the release page instead.
@@ -64,13 +75,13 @@ If the folder is not writable (for example a zip unpacked into `Program Files`),
 
 ## Connecting an adapter
 
-1. Plug in the CANable 2.5 adapter and click **⟳ Refresh** if it is not listed.
+1. Plug in the CANable 2.5 adapter and click the round arrow next to the list if it is not there.
 2. Set the **nominal baudrate and sample point** (for CAN FD also the data rate). CAN Bench calculates
    the bit timing for the adapter's clock; if the exact sample point is not possible it tells you
    what it uses.
 3. Choose the **mode**: *Normal*, *Silent* (listen only, no ACK — safe for sniffing a running bus),
    *Loopback internal* (no bus needed) or *Loopback external*.
-4. Click **▶ Open**. The adapter's details (board, firmware, timing) appear in purple in the trace.
+4. Click **Open**. The adapter's details (board, firmware, timing) appear in purple in the trace.
 
 Settings are locked while the adapter is open; close it to change them.
 
@@ -82,7 +93,7 @@ Settings are locked while the adapter is open; close it to change them.
 (echo), purple = adapter information, orange/red = warnings and bus errors.
 
 **The controls follow the adapter.** For an adapter with the CANable 2.5 firmware, the line under the
-adapter list names the board and its limits (e.g. *WeAct Studio v2 · CAN FD up to 5M baud*). Options the
+page's title names the board and its limits (e.g. *WeAct Studio v2: CAN FD up to 5M baud*). Options the
 board does not have are hidden or greyed out: the 120 Ω termination switch (no current board can switch
 it by software), CAN FD on classic-only boards, data bitrates above the transceiver's limit. Adapters with
 other firmware show every option.
@@ -100,11 +111,11 @@ other firmware show every option.
 
 ## Periodic transmit
 
-Click **⏱ Periodic** in the Send bar to open the list.
+Click **Periodic** in the Send bar to open the list.
 
-- **➕ Add row from Send bar** copies the current ID/data/flags into a new row.
+- **Add from the Send bar** copies the current ID/data/flags into a new row.
 - Tick **On** to start a row. Each row has its own interval (1 ms – 60 s) and counts what it sent.
-- **⬆** copies a row back into the Send bar; **✖** deletes it.
+- The arrow at the end of a row copies it back into the Send bar; the cross deletes it.
 - **Esc stops every row** (and every Device output), wherever you are in the window.
 - Timing runs in the adapter thread, not in the window, so it keeps going while CAN Bench is minimised.
   With Slcan adapters expect a few ms of jitter, with Candlelight about 1 ms.
@@ -115,11 +126,11 @@ Click **⏱ Periodic** in the Send bar to open the list.
 ![Device page: two BLDC-Driver motor cards, STOP, plots and the event log](images/device-light.png)
 
 The Device page is built from a **device profile** — a `.toml` file describing your protocol and
-the page itself (see the [profile reference](../profiles/README.md)). Load one with **📂 Load…**;
-CAN Bench remembers it. **⟳ Reload** re-reads the file after you edit it. **Apply** next to the bus
+the page itself (see the [profile reference](../profiles/README.md)). Load one with **Load profile**;
+CAN Bench remembers it. **Reload** re-reads the file after you edit it. **Apply** next to the bus
 settings copies the profile's bitrate to the CAN Terminal page (while the adapter is closed).
 **FD frames** sends the profile's commands, outputs and sequence frames as CAN FD with bit-rate switch
-while the adapter is open in CAN FD mode (it is orange when the adapter is open in classic mode, where
+while the adapter is open in CAN FD mode (*Sent as classic CAN* next to it says when the adapter is open in classic mode, where
 they stay classic). It starts as the profile's `fd_frames` says.
 
 The page is a set of **cards** in columns. What a card shows depends on the profile — the BLDC-Driver
@@ -141,21 +152,21 @@ card and a log. Typical pieces:
 - **Bus** — frame counters, bus errors, nodes heard, the running sequence, and a warning when another
   node sends the same ID as your output (two controllers fighting).
 
-Collapse a card with ▼. Without cards in the profile you get the built-in cards: Nodes, Outputs,
+Collapse a card with the arrow before its title. Without cards in the profile you get the built-in cards: Nodes, Outputs,
 Commands, Sequences, Signals (tick values to plot them), Plot (with CSV export) and Log.
 
 ### Arranging the page
 
 ![Edit layout mode](images/edit-layout.png)
 
-Click **✏ Edit layout**. Drag cards by **⠿** to another place or column, drag the bars between columns
-to change their widths, add or remove columns, hide cards with **✖** and bring hidden or built-in
-cards back from **Add**. **💾 Save to profile** writes the arrangement into the profile's `[layout]`
+Click **Edit layout**. Drag cards by their dots to another place or column, drag the bars between columns
+to change their widths, add or remove columns, hide cards with the cross and bring hidden or built-in
+cards back from the list in the bar above. **Save to profile** writes the arrangement into the profile's `[layout]`
 section (the rest of the file is kept); **Done** keeps it for this session; **Cancel** undoes.
 
 ### Sequences
 
-A sequence runs as a script in the background; the header shows **⏳ name** and an **Abort** button.
+A sequence runs as a script in the background; the page shows its name and progress and an **Abort** button.
 **Esc**, **STOP** and **Abort** end it, and an aborted sequence always stops every output. A sequence can
 ask you something (*OK / Cancel*), wait for you to do something ("unplug the CAN cable now…"), and
 change the node of the card it was started from (e.g. after you renumber a board).
@@ -172,7 +183,7 @@ value now, an input that starts from that value (a drop-down where there is a fi
 and **Set**; the last column says when a change takes effect. **Firmware** shows the board, firmware
 and bootloader versions and updates the firmware over CAN with a progress bar.
 
-![Firmware window during an update](images/firmware-popup.png)
+![Firmware window](images/firmware-popup.png)
 
 ## Firmware Update page
 
@@ -180,7 +191,7 @@ and bootloader versions and updates the firmware over CAN with a progress bar.
 
 1. **Adapter:** pick the adapter and click **Enter DFU mode**. (Already in DFU mode, e.g. booted with
    the BOOT button? It is listed as *STM32 bootloader*.)
-2. **Firmware file:** click **Get latest from GitHub**, or **➕ Add file…** for a `.dfu`/`.bin`.
+2. **Firmware file:** click **Get latest from GitHub**, or **Add file** for a `.dfu`/`.bin`.
    *Get latest* downloads the `.dfu` files of the latest release of
    [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight/releases),
    the CANable 2.5 firmware CAN Bench is developed and tested with.
@@ -189,13 +200,13 @@ and bootloader versions and updates the firmware over CAN with a progress bar.
    not open on the CAN Terminal page), selects the matching file and says so above the list. The
    adapter is remembered by its serial number, so it is still recognised after *Enter DFU mode*,
    and the next time you use it. Files for the same board with the other firmware type are marked
-   *fits your adapter (other firmware type)*: Slcan = COM port, Candlelight = USB. Choosing a file
+   *Fits (other type)*: Slcan = COM port, Candlelight = USB. Choosing a file
    yourself always wins; a warning appears if it is not made for the detected board or processor.
    An adapter that was already in DFU mode when CAN Bench first saw it (BOOT button) cannot be
    recognised: pick the file for your board yourself.
-3. Click **⚡ Flash firmware**. The flash is erased, written and verified, then the adapter restarts.
+3. Click **Flash firmware**. The flash is erased, written and verified, then the adapter restarts.
    If the selected file came from an older firmware release than the latest one on GitHub, CAN Bench
-   asks first: **Download … and flash** gets the new release and flashes the same file from it;
+   asks first: **Download and flash** gets the new release and flashes the same file from it;
    **Flash this file anyway** keeps the old one.
 
 The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be repeated.
@@ -220,12 +231,12 @@ The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be
 | `--exit` | With `--sequence` / `--command`: print the results and quit; exit code 0 = all checks passed, 1 = failed or aborted. Handy for a test station: `can-bench --profile p.toml --open --sequence "Auto test" --node 1 --exit` |
 | `--file PATH` | With `--sequence`: the file a sequence's `pick_file` would ask for (for example the firmware image of **Update firmware**) |
 | `--yes` | With `--sequence`: answer OK to every question the sequence asks (`confirm`) |
-| `--device`, `--firmware`, `--periodic` | Start on the Device page / Firmware page / with the periodic list open |
-| `--dark` | Dark colours for this run |
+| `--device`, `--firmware`, `--settings`, `--periodic` | Start on the Device page / Firmware page / Settings / with the periodic list open |
+| `--look light`, `--look dark` | The theme for this run (`--dark` still works) |
 | `--no-update-check` | Do not ask GitHub for a new CAN Bench version at start |
-| `--updates` | Open the Updates window and check for a new version at start |
+| `--updates` | Start on Settings → Updates and check for a new version |
 | `--edit-layout`, `--popup TITLE` | Start in Edit layout mode / with a popup card open (used for these screenshots) |
-| `--screenshot FILE [--shot-delay MS]` | Save a screenshot after MS milliseconds and quit |
+| `--screenshot FILE [--after SECONDS] [--click X,Y]` | Save a picture of the window and quit, without showing it. Clicks first if asked to (repeatable). `--shot-delay MS` still works |
 | `--autopilot` | Scripted demo session (with `--demo --profile profiles/bldc-driver.toml --open`) |
 
 On Windows CAN Bench is a windowed program, so PowerShell neither waits for it nor shows its output.
@@ -245,15 +256,17 @@ $p.ExitCode
 | Linux | `$XDG_DATA_HOME/CanBench` or `~/.local/share/CanBench` |
 
 It holds `Firmware/` (downloaded and added firmware files), `periodic.json` (the periodic list),
-`profile.txt` (the last device profile), `theme.txt`, `update-check.txt` (*off* when the check at start is switched off) and `adapters.txt` (adapters seen on the Firmware page, to recognise them in DFU mode). The Device page layout is stored in the
-profile itself when you save it.
+`profile.txt` (the last device profile) and `adapters.txt` (adapters seen on the Firmware page, to recognise them in DFU mode). The Device page layout is stored in the
+profile itself when you save it. The theme and the update options are in `settings.json`, in the same folder
+(on Linux in `~/.config/CanBench`). The first time, they are taken from the `theme.txt` and
+`update-check.txt` of older versions. The Windows uninstaller deletes the folder.
 
 ## Troubleshooting
 
 | Problem | Try |
 |---|---|
 | Linux: "permission denied" when opening | The udev rules are missing or old: install `60-can-bench.rules` (the Arch package does), delete an old `/etc/udev/rules.d/99-can-bench.rules`, run `sudo udevadm control --reload && sudo udevadm trigger`, replug the adapter. |
-| Adapter not listed | Click ⟳ Refresh. Windows: Candlelight needs the WinUSB driver. Linux: install the udev rules and replug. |
+| Adapter not listed | Click the round arrow next to the list. Windows: Candlelight needs the WinUSB driver. Linux: install the udev rules and replug. |
 | "Cannot claim the adapter" | Another program (or another CAN Bench window) has it open. On Linux, check nothing else uses `can0`. |
 | Frames are sent but never acknowledged (no olive echo) | No other node on the bus, wrong baudrate, missing 120 Ω termination, or the adapter is in Silent mode. |
 | "Bus off" / error passive | Wrong baudrate or sample point, missing termination, CAN-H/CAN-L swapped. |

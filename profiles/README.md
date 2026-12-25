@@ -405,12 +405,12 @@ columns = [["Left motor", "Both", "Log"], ["Right motor", "Velocity and current"
 widths = [1.0, 1.0]          # relative column widths
 ```
 
-You rarely write this by hand: on the Device page click **✏ Edit layout**, then
+You rarely write this by hand: on the Device page click **Edit layout**, then
 
-- drag cards by **⠿** to another place or column,
-- drag the bars between columns to resize them, **➕ Column** / **✖ remove column**,
-- **✖** on a card hides it; hidden cards and the built-in cards are listed under **Add**,
-- **💾 Save to profile** writes `[layout]` into the file (everything else in the file, comments
+- drag cards by their dots to another place or column,
+- drag the bars between columns to resize them, add columns with **Column** and remove them with their cross,
+- the cross on a card hides it; hidden cards and the built-in cards are listed in the bar above, to add them,
+- **Save to profile** writes `[layout]` into the file (everything else in the file, comments
   included, is kept), **Done** keeps it for this session only, **Reset** goes back to the file's layout.
 
 Without `[layout]`, cards are placed in two columns in file order. Popup cards are never in the layout.

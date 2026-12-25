@@ -1,0 +1,33 @@
+# What tidy-kit's `tidy-pack` needs to make CAN Bench's release files. Every key is explained in
+# crates/tidy-pack/src/config.rs of https://github.com/clawntl/tidy-kit.
+name = "CAN Bench"
+program = "can-bench"
+description = "CAN bus terminal, device dashboard and firmware updater for CANable 2.5 adapters"
+publisher = "clawntl"
+homepage = "https://github.com/clawntl/can-bench"
+license = "AGPL-3.0-or-later"
+license_file = "LICENSE"
+manifest = "app/Cargo.toml"
+files = ["README.md", "CHANGELOG.md", "profiles"]
+
+[windows]
+# Never change it: updates find the installed version by it.
+id = "CanBench"
+icon = "packaging/windows/can-bench.ico"
+running = ["CanBench.Running"]
+folders = ["CanBench"]
+# The installer of versions up to 0.3.9.
+inno = "{8D3C2B9E-6A41-4F0D-9C7E-CA4B3E5C2B10}"
+
+[linux]
+icon = "packaging/linux/can-bench.svg"
+categories = ["Development", "Electronics", "Engineering"]
+keywords = ["CAN", "CANable", "slcan", "candlelight", "gs_usb", "firmware"]
+rules = "packaging/linux/60-can-bench.rules"
+# The serial port library looks for adapters with udev.
+arch_depends = ["systemd-libs"]
+deb_depends = ["libudev1"]
+
+[macos]
+bundle = "io.github.can-bench"
+icon = "packaging/macos/can-bench.icns"
