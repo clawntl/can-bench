@@ -220,26 +220,29 @@ impl App {
         ui.add_space((ui.available_height() * 0.24).max(10.0));
         ui.horizontal(|ui| {
             ui.add_space((ui.available_width() - 520.0).max(0.0) / 2.0);
-            ui.set_max_width(520.0);
-            tidy_ui::card(ui, None, |ui| {
-                ui.add_space(12.0);
-                tidy_ui::title(ui, "Load a device profile");
-                tidy_ui::note(
-                    ui,
-                    "A profile is a .toml file that names the messages, commands and tests of your boards. This page then \
-                     shows their values, plots them and controls the boards. bldc-driver.toml in the profiles folder is a \
-                     complete example.",
-                );
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if tidy_ui::icon_button(ui, Glyph::Folder, "Load profile", Button::Primary).clicked() {
-                        self.load_dialog(acts);
-                    }
-                    if tidy_ui::button(ui, "How to write one", Button::Quiet).clicked() {
-                        self.browse("https://github.com/clawntl/can-bench/blob/main/profiles/README.md");
-                    }
+            // The card takes the layout of what it is in, and its lines are below each other.
+            let column = egui::vec2(ui.available_width().min(520.0), 0.0);
+            ui.allocate_ui_with_layout(column, egui::Layout::top_down(egui::Align::Min), |ui| {
+                tidy_ui::card(ui, None, |ui| {
+                    ui.add_space(12.0);
+                    tidy_ui::title(ui, "Load a device profile");
+                    tidy_ui::note(
+                        ui,
+                        "A profile is a .toml file that names the messages, commands and tests of your boards. This page then \
+                         shows their values, plots them and controls the boards. bldc-driver.toml in the profiles folder is a \
+                         complete example.",
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if tidy_ui::icon_button(ui, Glyph::Folder, "Load profile", Button::Primary).clicked() {
+                            self.load_dialog(acts);
+                        }
+                        if tidy_ui::button(ui, "How to write one", Button::Quiet).clicked() {
+                            self.browse("https://github.com/clawntl/can-bench/blob/main/profiles/README.md");
+                        }
+                    });
+                    ui.add_space(12.0);
                 });
-                ui.add_space(12.0);
             });
         });
     }
