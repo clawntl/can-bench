@@ -18,10 +18,13 @@ app/src/
   main.rs        starts the window (tidy-app)
   app.rs         the window's state and logic, command-line flags
   app/shell.rs   list of pages, status bar, Settings and updates
-  app/terminal.rs  CAN Terminal page: bus settings, Send bar, periodic list, trace, ID table
-  app/firmware.rs  Firmware Update page
+  app/connection.rs  Connection page: adapter, speed, mode, filter
+  app/traffic.rs   Traffic page: trace, ID table, sending, repeated frames
+  app/trace.rs     the lines of the trace: limit, search, acknowledgements
+  app/firmware.rs  Firmware page
   app/devtab.rs  Device page state: profile, decoded signals, nodes, outputs, commands, sequences
   app/dash.rs    Device page UI: cards in columns, widgets, edit-layout drag and drop, popups, plots
+  app/widgets.rs   widgets that lay out others (setting, tabs, section, details) and the strip of values
   app/ink.rs     colours that a profile names, and those of plotted lines
   look.rs        small controls tidy-ui does not have, drawn with its theme
   settings.rs    theme and update options (tidy-store), folder names
@@ -140,7 +143,7 @@ The format reference is [`profiles/README.md`](../profiles/README.md); keep it i
 sequences) and every complete example in the README, so a broken example fails `cargo test`.
 
 The `--demo` simulator (`sim.rs`) implements enough of BLDC-Driver to run the whole profile,
-including the Auto test (`--sequence "Auto test" --exit` passes 20/20 against it).
+including the Auto test (`--sequence "Auto test" --exit` passes 21/21 against it).
 
 ## Screenshots
 
@@ -155,15 +158,17 @@ X="./target/debug/can-bench --demo --open --profile $P"
 $X --autopilot --device --dark --after 7.5 --screenshot $D/device-dark.png
 $X --autopilot --device --look light --after 7.5 --screenshot $D/device-light.png
 $X --device --edit-layout --dark --after 2.5 --screenshot $D/edit-layout.png
-$X --device --popup Settings --sequence "Read settings" --node 1 --look light --after 4 --screenshot $D/settings-popup.png
-$X --device --popup Firmware --node 1 --dark --after 4 --screenshot $D/firmware-popup.png
-$X --autopilot --periodic --look light --after 4 --screenshot $D/terminal-light.png
-$X --autopilot --periodic --dark --after 4 --screenshot $D/terminal-dark.png
-./target/debug/can-bench --firmware --look light --click 900,232 --after 2.5 --screenshot $D/firmware.png
+$X --device --popup Settings --look light --after 4 --screenshot $D/settings-popup.png
+$X --device --popup Firmware --dark --after 4 --screenshot $D/firmware-popup.png
+$X --autopilot --periodic --look light --after 4 --screenshot $D/traffic-light.png
+$X --autopilot --periodic --dark --after 4 --screenshot $D/traffic-dark.png
+./target/debug/can-bench --demo --look light --after 2 --screenshot $D/connection-light.png
+./target/debug/can-bench --demo --firmware --board WeActStudioV2 --mcu STM32G431 --look light --after 2.5 --screenshot $D/firmware.png
 ```
 
 Point `APPDATA` (Windows) / `HOME` at an empty folder first if you do not want your own periodic
-list, theme or firmware folder paths in the pictures.
+list, theme or firmware folder paths in the pictures. The Traffic pictures need a few repeated frames in it, the
+Firmware picture the downloaded files.
 
 ## Releases
 

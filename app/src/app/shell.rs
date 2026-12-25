@@ -38,7 +38,8 @@ impl App {
         tidy_ui::sidebar(ui, |ui| self.sidebar(ui));
         tidy_ui::page(ui, |ui| {
             tidy_ui::appear(ui, "page", self.tab as u8, |ui| match self.tab {
-                Tab::Terminal => self.terminal_ui(ui),
+                Tab::Connection => self.connection_ui(ui),
+                Tab::Traffic => self.traffic_ui(ui),
                 Tab::Device => self.device_ui(ui),
                 Tab::Firmware => self.firmware_ui(ui),
                 Tab::Settings => self.settings_ui(ui),
@@ -82,21 +83,25 @@ impl App {
         self.updating = updating;
     }
 
+    fn entry(&mut self, ui: &mut Ui, tab: Tab, name: &str, icon: Glyph, changed: bool) {
+        let row = Row { name, icon: Some(icon.into()), selected: self.tab == tab, changed, ..Row::default() };
+        if tidy_ui::list_row(ui, row).clicked() {
+            self.tab = tab;
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut Ui) {
-        let mut entry = |ui: &mut Ui, tab: Tab, name: &str, icon: Glyph, changed: bool| {
-            let row = Row { name, icon: Some(icon.into()), selected: self.tab == tab, changed, ..Row::default() };
-            if tidy_ui::list_row(ui, row).clicked() {
-                self.tab = tab;
-            }
-        };
         tidy_ui::groove(ui, |ui| {
-            entry(ui, Tab::Terminal, "CAN Terminal", Glyph::Window, false);
-            entry(ui, Tab::Device, "Device", Glyph::Sliders, false);
-            entry(ui, Tab::Firmware, "Firmware Update", Glyph::Download, false);
+            self.entry(ui, Tab::Connection, "Connection", Glyph::Globe, self.problem.is_some());
+            self.entry(ui, Tab::Traffic, "Traffic", Glyph::Swap, false);
+            self.entry(ui, Tab::Device, "Device", Glyph::Sliders, false);
+            self.entry(ui, Tab::Firmware, "Firmware", Glyph::Download, false);
         });
         let news = self.updates.available(&options(&self.settings.value));
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            tidy_ui::groove(ui, |ui| entry(ui, Tab::Settings, "Settings", Glyph::Gear, news));
+            tidy_ui::groove(ui, |ui| self.entry(ui, Tab::Settings, "Settings", Glyph::Gear, news));
+            ui.add_space(8.0);
+            self.open_button(ui);
         });
     }
 
@@ -174,7 +179,7 @@ impl App {
         });
     }
 
-    fn browse(&mut self, page: &str) {
+    pub(super) fn browse(&mut self, page: &str) {
         if let Err(e) = update::open_page(page) {
             self.note(super::Kind::Err, &format!("The browser does not open: {e}"));
         }

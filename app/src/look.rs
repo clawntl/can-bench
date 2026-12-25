@@ -92,6 +92,8 @@ fn tick_box(ui: &mut Ui, on: &mut bool, name: &str, shown: bool) -> Response {
     let way = ui.ctx().animate_bool(response.id.with("on"), *on);
     let p = ui.painter();
     p.rect_filled(place, 5.0, t.groove.lerp_to_gamma(t.primary, way));
+    // to be seen in a groove too
+    p.rect_stroke(place, 5.0, Stroke::new(1.0, t.dim.gamma_multiply(0.55 * (1.0 - way))), StrokeKind::Inside);
     if response.hovered() && ui.is_enabled() {
         p.rect_stroke(place, 5.0, Stroke::new(1.0, t.accent), StrokeKind::Inside);
         ui.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -306,7 +308,8 @@ pub fn chip(ui: &mut Ui, text: &str, tone: Tone) -> Response {
 
 fn tinted(t: &Theme, tone: Tone) -> (Color32, Color32) {
     match tone {
-        Tone::Plain | Tone::Dim => (t.groove, t.dim),
+        Tone::Plain => (t.groove, t.text),
+        Tone::Dim => (t.groove, t.dim),
         Tone::Info => (t.selected, t.selected_text),
         _ => {
             let ink = tone.ink(t);
@@ -363,16 +366,6 @@ pub fn floating(ctx: &egui::Context) -> egui::Frame {
     let t = Theme::of(ctx);
     // What is under it has text and numbers of its own.
     Theme { see_through: 0.0, ..t }.glass_frame().inner_margin(egui::Margin::same(16))
-}
-
-/// The title of a [`floating`] window, with its button to close it. True if that was pressed.
-pub fn floating_title(ui: &mut Ui, title: &str) -> bool {
-    let mut close = false;
-    ui.horizontal(|ui| {
-        tidy_ui::title(ui, title);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| close = mark(ui, Mark::Close, "Close").clicked());
-    });
-    close
 }
 
 /// Everything that is left of the page, sunk: for a trace or a log.
@@ -464,4 +457,331 @@ pub fn dragged(ui: &Ui, name: &str, at: egui::Pos2, line: egui::Rangef, y: f32) 
     p.rect_filled(plate, size::RADIUS, t.primary);
     p.galley(plate.min + vec2(10.0, 6.0), galley, t.on_primary);
     ui.set_cursor_icon(egui::CursorIcon::Grabbing);
+}
+
+/// A raised button that opens a list of things to do and to switch, for what is needed now and then.
+/// `add` says true to close it.
+pub fn menu(ui: &mut Ui, name: &str, width: f32, add: impl FnOnce(&mut Ui) -> bool) -> Response {
+    let t = Theme::of(ui.ctx());
+    // with room for the arrow that says it opens
+    let button = tidy_ui::button(ui, &format!("{name}     "), tidy_ui::Button::Normal);
+    let at = pos2(button.rect.right() - 18.0, button.rect.center().y + 0.5);
+    let arrow = vec![at + vec2(-4.0, -2.0), at + vec2(0.0, 2.0), at + vec2(4.0, -2.0)];
+    ui.painter().line(arrow, Stroke::new(1.4, t.dim));
+    let frame = Theme { see_through: 0.15 * t.see_through, ..t }
+        .glass_frame()
+        .corner_radius(size::GROOVE_RADIUS)
+        .inner_margin(egui::Margin::same(size::GROOVE_MARGIN));
+    let popup = egui::Popup::menu(&button)
+        .frame(frame)
+        .gap(4.0)
+        .align(egui::RectAlign::BOTTOM_END)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(width);
+    let close = popup.show(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 1.0;
+        add(ui)
+    });
+    if close.is_some_and(|c| c.inner) {
+        egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&button));
+    }
+    button
+}
+
+/// One thing to do in a [`menu`].
+pub fn menu_item(ui: &mut Ui, enabled: bool, name: &str) -> bool {
+    let row = tidy_ui::Row { name, ..Default::default() };
+    ui.add_enabled_ui(enabled, |ui| tidy_ui::list_row(ui, row)).inner.clicked()
+}
+
+/// One thing to switch in a [`menu`].
+pub fn menu_switch(ui: &mut Ui, name: &str, on: &mut bool) -> Response {
+    let out = ui.allocate_ui_with_layout(vec2(ui.available_width(), size::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add_space(8.0);
+        let switch = tidy_ui::switch(ui, name, on);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add_space(10.0);
+            text(ui, name, Tone::Plain);
+        });
+        switch
+    });
+    out.inner
+}
+
+/// A [`banner`] with the button that puts it right. True if it was pressed.
+pub fn banner_with(ui: &mut Ui, text: &str, tone: Tone, button: &str) -> bool {
+    let t = Theme::of(ui.ctx());
+    let (fill, ink) = tinted(&t, tone);
+    let frame = egui::Frame::NONE.fill(fill).corner_radius(size::RADIUS).inner_margin(egui::Margin::symmetric(12, 5));
+    let shown = frame.show(ui, |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let pressed = tidy_ui::button(ui, button, tidy_ui::Button::Normal).clicked();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).color(ink)).wrap());
+            });
+            pressed
+        })
+        .inner
+    });
+    ui.add_space(6.0);
+    shown.inner
+}
+
+/// What something is doing now: its word, with a dot in the colour that goes with it.
+pub fn state(ui: &mut Ui, name: &str, ink: Color32) -> Response {
+    let t = Theme::of(ui.ctx());
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(name.into(), theme::semibold(size::BODY), t.text));
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 34.0, 24.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, size::RADIUS, t.groove);
+    p.circle_filled(pos2(rect.left() + 13.0, rect.center().y), 4.0, ink);
+    p.galley(pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0), galley, t.text);
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
+    response
+}
+
+/// Words in a colour of the user's own, for a label.
+pub fn inked(text: &str, ink: Color32) -> RichText {
+    RichText::new(text).color(ink)
+}
+
+/// A dot in a colour of the user's own, which ties a card to its line in a plot.
+pub fn dot(ui: &mut Ui, ink: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 22.0), Sense::hover());
+    ui.painter().circle_filled(rect.center(), 5.0, ink);
+}
+
+/// Which way a line of a [`log_row`] went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    In,
+    Out,
+}
+
+/// A line of a trace: columns that stay below each other, so that the eye can run down one of them.
+#[derive(Debug, Clone, Copy)]
+pub struct LogRow<'a> {
+    pub time: &'a str,
+    pub way: Option<Way>,
+    /// It has arrived: a check mark.
+    pub done: bool,
+    pub id: &'a str,
+    pub data: &'a str,
+    /// What it means. Without an `id` it is all there is, and has the line's `tone`.
+    pub words: &'a str,
+    pub tone: Tone,
+}
+
+/// Paints one line of a trace. The pointer over it marks it.
+pub fn log_row(ui: &mut Ui, height: f32, row: LogRow) -> Response {
+    const WAY: f32 = 108.0;
+    const DONE: f32 = 124.0;
+    const ID: f32 = 146.0;
+    const DATA: f32 = 224.0;
+    const WORDS: f32 = 446.0;
+    let t = Theme::of(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let p = ui.painter();
+    if response.hovered() || response.context_menu_opened() {
+        p.rect_filled(rect, 4.0, t.plate.gamma_multiply(0.55));
+    }
+    let mono = egui::FontId::monospace(size::BODY - 0.5);
+    let y = rect.center().y;
+    // Returns where it ends.
+    let put = |x: f32, text: &str, font: egui::FontId, ink: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - x - 4.0).max(0.0));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let end = x + galley.size().x;
+        p.galley(pos2(rect.left() + x, y - galley.size().y / 2.0), galley, ink);
+        end
+    };
+    put(4.0, row.time, mono.clone(), t.dim);
+    let at = |x: f32, dy: f32| pos2(rect.left() + x, y + dy);
+    if let Some(way) = row.way {
+        // Down for what comes in, up for what goes out.
+        let (s, ink) = if way == Way::In { (1.0, t.dim) } else { (-1.0, t.text) };
+        let line = Stroke::new(1.5, ink);
+        p.line_segment([at(WAY + 5.0, -4.5 * s), at(WAY + 5.0, 4.5 * s)], line);
+        p.line(vec![at(WAY + 1.5, 1.0 * s), at(WAY + 5.0, 4.5 * s), at(WAY + 8.5, 1.0 * s)], line);
+    }
+    if row.done {
+        p.line(vec![at(DONE, 0.5), at(DONE + 3.0, 3.5), at(DONE + 8.5, -3.5)], Stroke::new(1.5, t.dim));
+    }
+    let words = theme::regular(size::BODY);
+    if row.id.is_empty() {
+        if matches!(row.tone, Tone::Warning | Tone::Error) {
+            p.circle_filled(at(WAY + 5.0, 0.0), 4.0, row.tone.ink(&t));
+        }
+        put(ID, row.words, words, row.tone.ink(&t));
+    } else {
+        put(ID, row.id, mono.clone(), t.text);
+        // What the frame means comes first, if it is known. Without room for both it comes alone.
+        if row.words.is_empty() {
+            put(DATA, row.data, mono, t.text);
+        } else if rect.width() < 640.0 {
+            put(DATA, row.words, words, t.text);
+        } else {
+            let end = put(DATA, row.data, mono, t.dim);
+            put(WORDS.max(end + 16.0), row.words, words, t.text);
+        }
+    }
+    response
+}
+
+/// A thing in a [`tidy_ui::groove`] that repeats or runs: a tick to start it, its name, a line about it, and
+/// a number at the right. Gives the whole line, to choose it, and whether the tick changed.
+pub fn running_row(ui: &mut Ui, id: usize, on: &mut bool, name: &str, detail: &str, detail_tone: Tone, note: (&str, &str), selected: bool) -> (Response, bool) {
+    table_row(ui, id, 46.0, selected, |ui| {
+        let changed = tick_only(ui, on, name).changed();
+        two_lines(ui, name, detail, detail_tone, note, selected);
+        changed
+    })
+}
+
+/// A name with a line about it below, and a word at the right of each. Fills the rest of a [`table_row`].
+pub fn two_lines(ui: &mut Ui, name: &str, detail: &str, detail_tone: Tone, note: (&str, &str), selected: bool) {
+        let t = Theme::of(ui.ctx());
+        let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        let line = |x: f32, right: bool, y: f32, text: &str, font: egui::FontId, ink: Color32, room: f32| {
+            let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, ink);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
+            let g = ui.fonts_mut(|f| f.layout_job(job));
+            let left = if right { x - g.size().x } else { x };
+            let width = g.size().x;
+            ui.painter().galley(pos2(left, y - g.size().y / 2.0), g, ink);
+            width
+        };
+        let (top, low) = (rect.center().y - 8.0, rect.center().y + 9.0);
+        let (small, body) = (theme::regular(size::SMALL), theme::regular(size::BODY));
+        let taken = line(rect.right(), true, top, note.0, small.clone(), t.dim, 90.0);
+        line(rect.left(), false, top, name, body, if selected { t.accent } else { t.text }, rect.width() - taken - 8.0);
+        let taken = line(rect.right(), true, low, note.1, small.clone(), t.dim, 90.0);
+        line(rect.left(), false, low, detail, small, detail_tone.ink(&t), rect.width() - taken - 8.0);
+}
+
+/// A number to read from afar: large, with its unit small after it.
+pub fn reading(ui: &mut Ui, text: &str, ink: Color32) -> Response {
+    let t = Theme::of(ui.ctx());
+    let (number, unit) = text.split_once(' ').unwrap_or((text, ""));
+    let mut job = egui::text::LayoutJob::default();
+    let format = |font, color| egui::TextFormat { font_id: font, color, valign: egui::Align::BOTTOM, ..Default::default() };
+    job.append(number, 0.0, format(theme::semibold(26.0), ink));
+    job.append(unit, 6.0, format(theme::regular(size::TITLE), t.dim));
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    // What follows does not move with every digit.
+    let width = (galley.size().x / 28.0).ceil() * 28.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
+    ui.painter().galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, ink);
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    response
+}
+
+/// One value of [`tiles`].
+pub struct Tile {
+    pub name: String,
+    pub text: String,
+    pub alarm: bool,
+    /// A small curve: (0 to 1 across it, value).
+    pub trend: Option<Vec<(f32, f64)>>,
+    pub ink: Color32,
+}
+
+/// Values side by side in one groove, each below its name. As many in a line as fit.
+pub fn tiles(ui: &mut Ui, tiles: &[Tile]) {
+    const LEAST: f32 = 86.0;
+    let t = Theme::of(ui.ctx());
+    let curves = tiles.iter().any(|t| t.trend.is_some());
+    let height = if curves { 74.0 } else { 50.0 };
+    let room = ui.available_width();
+    let fit = ((room / LEAST) as usize).clamp(1, tiles.len().max(1));
+    // Lines of about the same length, not one with a single value left over.
+    let columns = tiles.len().div_ceil(tiles.len().div_ceil(fit).max(1)).max(1);
+    for line in tiles.chunks(columns) {
+        let (rect, _) = ui.allocate_exact_size(vec2(room, height), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, size::GROOVE_RADIUS, t.groove);
+        let width = rect.width() / columns as f32;
+        for (i, tile) in line.iter().enumerate() {
+            let place = Rect::from_min_size(rect.min + vec2(width * i as f32, 0.0), vec2(width, height));
+            let inside = place.shrink2(vec2(if width < 110.0 { 8.0 } else { 11.0 }, 7.0));
+            let put = |y: f32, text: &str, font: egui::FontId, ink: Color32| {
+                let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, ink);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(inside.width());
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                p.galley(pos2(inside.left(), y), galley, ink);
+            };
+            put(inside.top(), &tile.name, theme::regular(size::SMALL), t.dim);
+            put(inside.top() + 16.0, &tile.text, theme::semibold(size::TITLE), if tile.alarm { t.error } else { t.text });
+            if i > 0 {
+                p.vline(place.left(), rect.shrink2(vec2(0.0, 10.0)).y_range(), Stroke::new(1.0, t.rule));
+            }
+            if let Some(points) = tile.trend.as_ref().filter(|p| p.len() > 1) {
+                let area = Rect::from_min_max(pos2(inside.left(), inside.bottom() - 20.0), inside.max);
+                let (low, high) = points.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p.1), h.max(p.1)));
+                // A value that hardly changes is a calm line, not its noise.
+                let span = (high - low).max(high.abs().max(low.abs()) * 0.25).max(1e-6);
+                let middle = (high + low) / 2.0;
+                let at = |p: &(f32, f64)| pos2(egui::lerp(area.x_range(), p.0.clamp(0.0, 1.0)), area.center().y - ((p.1 - middle) / span) as f32 * area.height());
+                p.line(points.iter().map(at).collect(), Stroke::new(1.5, tile.ink));
+            }
+            let name = format!("{}: {}", tile.name, tile.text);
+            let read = ui.interact(place, ui.scope_id().with(("tile", rect.top() as i32, i)), Sense::hover());
+            read.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+        }
+    }
+}
+
+/// A title that shows or hides what follows.
+pub fn fold(ui: &mut Ui, title: &str, open: bool) -> Response {
+    let t = Theme::of(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let ink = if response.hovered() { t.text } else { t.dim };
+    let p = ui.painter();
+    let at = pos2(rect.left() + 6.0, rect.center().y);
+    let arrow = if open { [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)] } else { [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)] };
+    p.line(arrow.iter().map(|d| at + *d).collect(), Stroke::new(1.4, ink));
+    p.text(pos2(rect.left() + 18.0, rect.center().y), egui::Align2::LEFT_CENTER, title, theme::regular(size::BODY), ink);
+    if response.has_focus() {
+        p.rect_stroke(rect, 6.0, Stroke::new(2.0, t.accent), StrokeKind::Inside);
+    }
+    if response.hovered() {
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, open, title));
+    response
+}
+
+/// The name of a line in a plot, with its colour and latest value. Pale if the line is hidden.
+pub fn plot_line(ui: &mut Ui, name: &str, value: &str, ink: Color32, off: bool) -> Response {
+    let t = Theme::of(ui.ctx());
+    let mut job = egui::text::LayoutJob::default();
+    let pale = |c: Color32| if off { c.gamma_multiply(0.4) } else { c };
+    job.append(name, 0.0, egui::TextFormat::simple(theme::regular(size::SMALL), pale(t.dim)));
+    job.append(value, 6.0, egui::TextFormat::simple(theme::semibold(size::SMALL + 0.5), pale(t.text)));
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 22.0), Sense::click());
+    let p = ui.painter();
+    p.circle_filled(pos2(rect.left() + 5.0, rect.center().y), 4.0, pale(ink));
+    p.galley(pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0), galley, t.text);
+    if response.has_focus() {
+        p.rect_stroke(rect, 6.0, Stroke::new(2.0, t.accent), StrokeKind::Inside);
+    }
+    if response.hovered() {
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, !off, name));
+    response.on_hover_text(if off { "Show this line" } else { "Hide this line" })
+}
+
+/// The dot before a line of a log. Its room stays without one.
+pub fn small_dot(ui: &mut Ui, ink: Option<Color32>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
+    if let Some(ink) = ink {
+        ui.painter().circle_filled(rect.center(), 3.5, ink);
+    }
 }

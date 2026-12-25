@@ -129,7 +129,14 @@ pub struct DevState {
     pub(super) widths: Vec<f32>,
     pub(super) card_nodes: HashMap<String, i64>,
     pub(super) popups: Vec<(String, i64, Option<String>)>,
+    /// cards that are folded, and `details` that are not as the profile has them (card/title)
     pub(super) collapsed: HashSet<String>,
+    /// the chosen tab of a `tabs` widget (card/first tab)
+    pub(super) tabs: HashMap<String, usize>,
+    /// since when the open popup has to read its values (again)
+    pub(super) read_since: Option<Instant>,
+    /// lines left out of a plot (plot/name)
+    pub(super) hidden_lines: HashSet<String>,
     pub(super) edit: Option<Edit>,
     // derived signals and scripts
     engine: rhai::Engine,
@@ -177,6 +184,9 @@ impl DevState {
             card_nodes: HashMap::new(),
             popups: Vec::new(),
             collapsed: HashSet::new(),
+            tabs: HashMap::new(),
+            read_since: None,
+            hidden_lines: HashSet::new(),
             edit: None,
             engine: rhai::Engine::new(),
             derived: Vec::new(),
@@ -295,7 +305,8 @@ impl DevState {
                 if left.is_empty() {
                     (vec![right], vec![1.0])
                 } else {
-                    (vec![left, right], vec![1.0, 1.25])
+                    // pictures at the left, what they are about at the right
+                    (vec![right, left], vec![1.25, 1.0])
                 }
             }
         };
@@ -329,9 +340,7 @@ impl DevState {
         fn has(ws: &[WidgetDef], name: &str) -> bool {
             ws.iter().any(|w| match w {
                 WidgetDef::Slider { output, .. } => output == name,
-                WidgetDef::Row { widgets } => has(widgets, name),
-                WidgetDef::Grid { rows, .. } => rows.iter().any(|r| has(r, name)),
-                _ => false,
+                w => w.inner().into_iter().any(|ws| has(ws, name)),
             })
         }
         let mut v: Vec<i64> = p.cards.iter().filter(|c| !c.popup && has(&c.widgets, name)).map(|c| self.card_node(&c.title)).collect();
@@ -693,7 +702,7 @@ impl App {
             Ok(f) => {
                 let f = crate::profile::as_fd(f, self.dev.shared.lock().unwrap().fd_out());
                 if !self.is_open {
-                    self.dev_log(Kind::Err, "Open the adapter on the CAN Terminal page first.".into());
+                    self.dev_log(Kind::Err, "Open the adapter first.".into());
                     return;
                 }
                 if let Some((ext, id, reply, nack)) = p.reply_match(ci, n) {
@@ -725,7 +734,7 @@ impl App {
             return;
         }
         let Some(link) = self.link.as_ref().filter(|_| self.is_open) else {
-            self.dev_log(Kind::Err, "Open the adapter on the CAN Terminal page first.".into());
+            self.dev_log(Kind::Err, "Open the adapter first.".into());
             return;
         };
         let abort = Arc::new(AtomicBool::new(false));
@@ -813,7 +822,7 @@ impl App {
                 ScriptEv::PickFile(title, exts, tx) => {
                     let mut d = rfd::FileDialog::new().set_title(&title);
                     if !exts.is_empty() {
-                        d = d.add_filter(&exts.join(", "), &exts);
+                        d = d.add_filter(exts.join(", "), &exts);
                     }
                     let _ = tx.send(d.pick_file().map(|p| p.display().to_string()));
                 }
@@ -821,7 +830,14 @@ impl App {
                     let Some(r) = self.dev.running.take() else { continue };
                     let summary = if passed + failed > 0 { format!(": {passed} passed, {failed} failed") } else { String::new() };
                     match outcome {
-                        Outcome::Finished => self.dev_log(if failed > 0 { Kind::Err } else { Kind::Note }, format!("==== {} finished{summary} ====", r.name)),
+                        Outcome::Finished => {
+                            self.dev_log(if failed > 0 { Kind::Err } else { Kind::Note }, format!("==== {} finished{summary} ====", r.name));
+                            // the popup's own reading is no reason to read again
+                            let reads = self.dev.profile.as_ref().is_some_and(|p| p.cards.iter().any(|c| c.on_open.as_ref() == Some(&r.name)));
+                            if !reads && !self.dev.popups.is_empty() {
+                                self.dev.read_since = Some(Instant::now());
+                            }
+                        }
                         Outcome::Aborted => self.dev_log(Kind::Warn, format!("==== {} aborted{summary} ====", r.name)),
                         Outcome::Error(e) => self.dev_log(Kind::Err, format!("==== {} stopped: {e}{summary} ====", r.name)),
                     }

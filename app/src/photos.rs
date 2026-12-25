@@ -1,4 +1,4 @@
-//! Photos of the adapters each firmware file is made for, shown on the Firmware Update page so the
+//! Photos of the adapters each firmware file is made for, shown on the Firmware page so the
 //! right file is easy to recognise. Backgrounds removed; built into the program (about 1.4 MB).
 
 use crate::fwmatch::board_key;

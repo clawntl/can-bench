@@ -13,14 +13,14 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
 
 ## Features
 
-**CAN terminal**
+**Traffic**
 - Works with both CANable 2.5 firmwares: **Candlelight** (USB) and **Slcan** (serial port)
 - Classic CAN and **CAN FD**, any baudrate, automatic bit timing for the sample point you want
 - Normal, silent (sniff), internal and external loopback modes; software 120 Ω termination on boards that have it
-- Colour-coded trace with ACK echo, live ID table with periods, busload, decoded bus errors
+- Trace with acknowledgements, meanings and search, live ID table with periods, busload, decoded bus errors
 - Host-side ID filters, logging to file, comments, raw Slcan commands
 
-**Periodic transmit**
+**Repeated frames**
 - A saved list of frames, each with its own interval — timed in the adapter thread, so it keeps
   running while the window is minimised
 - **Esc stops everything**
@@ -30,7 +30,7 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
   node-numbered IDs (`0x100 + n`), command-byte multiplexing, several nodes in one frame,
   big/little-endian integers and floats, enums, flags, bit fields, text and computed values
 - Build the page from **cards and widgets**: status badges, flag chips, big readouts, sliders with
-  presets that are sent periodically, command buttons that wait for the reply, scrolling plots,
+  presets that are sent periodically, settings that show what the device has, command buttons that wait for the reply, scrolling plots,
   frame-rate and gap monitors, a log — one card per node with `instances`, popup windows for settings
 - **Drag and drop** cards between columns, resize columns, hide and add cards — and save the layout
   back into the profile
@@ -61,12 +61,12 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
 <td align="center"><sub>A popup card (board settings) for the motor it was opened from</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/terminal-light.png" alt="CAN Terminal page with periodic list and decoded trace"></td>
-<td width="50%"><img src="docs/images/firmware.png" alt="Firmware Update page"></td>
+<td width="50%"><img src="docs/images/traffic-light.png" alt="Traffic page with repeated frames and a decoded trace"></td>
+<td width="50%"><img src="docs/images/firmware.png" alt="Firmware page"></td>
 </tr>
 <tr>
-<td align="center"><sub>CAN Terminal: periodic list and a decoded trace</sub></td>
-<td align="center"><sub>Firmware Update</sub></td>
+<td align="center"><sub>Traffic: a decoded trace and repeated frames</sub></td>
+<td align="center"><sub>Firmware</sub></td>
 </tr>
 </table>
 
@@ -78,7 +78,7 @@ come from one <a href="profiles/bldc-driver.toml">TOML file</a>.</sub>
    (`sudo pacman -U can-bench-*.pkg.tar.zst`), Debian / Ubuntu `…_amd64.deb`
    (`sudo apt install ./can-bench_*.deb`), other Linux `…-linux-x64.tar.gz` plus the
    [udev rules](packaging/linux/60-can-bench.rules), macOS `…-macos-*.zip` (right-click → Open the first time).
-2. Plug in your CANable, pick the baudrate, click **Open**.
+2. Plug in your CANable, pick the bit rate, click **Open adapter**.
 3. For your own protocol, write a [device profile](profiles/README.md) and load it on the **Device** page.
 
 **No adapter at hand?** Run `can-bench --demo`, open the *Demo bus*, and load

@@ -4,10 +4,10 @@
 - [Finding your way](#finding-your-way)
 - [Updating CAN Bench](#updating-can-bench)
 - [Connecting an adapter](#connecting-an-adapter)
-- [CAN Terminal page](#can-terminal-page)
-- [Periodic transmit](#periodic-transmit)
+- [Traffic page](#traffic-page)
+- [Repeated frames](#repeated-frames)
 - [Device page](#device-page)
-- [Firmware Update page](#firmware-update-page)
+- [Firmware page](#firmware-page)
 - [Keyboard and command line](#keyboard-and-command-line)
 - [Where files are stored](#where-files-are-stored)
 - [Troubleshooting](#troubleshooting)
@@ -49,8 +49,8 @@ sudo udevadm control --reload && sudo udevadm trigger
 
 ## Finding your way
 
-The list at the left has the pages: **CAN Terminal**, **Device** and **Firmware Update**, and **Settings**
-at the bottom. The bar at the bottom of the window is there on every page: whether the adapter is open and
+The list at the left has the pages: **Connection**, **Traffic**, **Device** and **Firmware**, and **Settings**
+at the bottom. **Open adapter** below the pages works from every page. The bar at the bottom of the window is there on every page: whether the adapter is open and
 the state of the bus, frames received, sent and acknowledged, the bus load, and the running sequence.
 
 **Settings → General** has the theme (*System* follows the light or dark mode of your desktop) and the
@@ -75,91 +75,98 @@ If the folder is not writable (for example a zip unpacked into `Program Files`),
 
 ## Connecting an adapter
 
-1. Plug in the CANable 2.5 adapter and click the round arrow next to the list if it is not there.
-2. Set the **nominal baudrate and sample point** (for CAN FD also the data rate). CAN Bench calculates
-   the bit timing for the adapter's clock; if the exact sample point is not possible it tells you
-   what it uses.
-3. Choose the **mode**: *Normal*, *Silent* (listen only, no ACK — safe for sniffing a running bus),
-   *Loopback internal* (no bus needed) or *Loopback external*.
-4. Click **Open**. The adapter's details (board, firmware, timing) appear in purple in the trace.
+![Connection page](images/connection-light.png)
 
-Settings are locked while the adapter is open; close it to change them.
+1. Plug in the CANable 2.5 adapter and choose it on the **Connection** page. The round arrow searches again.
+   The card below shows the board and what it can do. **Identify** blinks its lights.
+2. **Speed:** set the bit rate and the sample point, for CAN FD also those of the data. CAN Bench calculates
+   the bit timing for the adapter's clock; if the exact sample point is not possible it tells you what it uses.
+3. **On the bus:** choose the **mode**: *Normal*, *Silent* (listen only, no ACK — safe for sniffing a running
+   bus), *Loopback internal* (no bus needed) or *Loopback external*. The switches decide whether frames are sent
+   again until acknowledged, whether the trace shows the acknowledgement, and whether the bus load is measured.
+4. **Filter** (if you need it): up to 8 `ID,mask` pairs; the adapter then only passes matching IDs to the PC.
+5. Click **Open adapter**. The Traffic page opens, with the adapter's details (board, firmware, timing) in the trace.
 
-## CAN Terminal page
+The settings are locked while the adapter is open; close it to change them. If it cannot be opened, the page
+says why.
 
-![CAN Terminal with the periodic list and decoded trace](images/terminal-light.png)
+**The settings follow the adapter.** What a CANable 2.5 board does not have is hidden or greyed out: the
+120 Ω termination switch (no current board can switch it by software), CAN FD on classic-only boards, data
+bit rates above the transceiver's limit. Adapters with other firmware show every option.
 
-**Trace colours:** blue = sent, green = received, olive = sent and acknowledged by another node
-(echo), purple = adapter information, orange/red = warnings and bus errors.
+## Traffic page
 
-**The controls follow the adapter.** For an adapter with the CANable 2.5 firmware, the line under the
-page's title names the board and its limits (e.g. *WeAct Studio v2: CAN FD up to 5M baud*). Options the
-board does not have are hidden or greyed out: the 120 Ω termination switch (no current board can switch
-it by software), CAN FD on classic-only boards, data bitrates above the transceiver's limit. Adapters with
-other firmware show every option.
+![Traffic page with repeated frames and a decoded trace](images/traffic-light.png)
 
-- **Decoded frames.** With a [device profile](#device-page) loaded, frames are followed by
-  `⇒ message n: signal=value …`. Turn this off with *Decode in trace* on the Device page.
-- **Live ID table** shows one row per ID with the latest data, count and measured period.
-- **Hide repeats** shows each identical frame only once. **Pause** freezes the trace (counters keep running).
-- **Start logging** writes everything to a text file as it happens; **Save trace** saves what is on screen.
-- **Comment** inserts a marker line, handy for "motor started here" notes in a log.
-- **Host filter**: up to 8 `ID,mask` pairs; the adapter then only passes matching IDs to the PC.
-- **Slcan command** (Slcan adapters only): send raw Slcan text commands.
+**Trace** lists the frames as they come: an arrow for the direction, a check mark on what was sent and
+acknowledged by another node, the ID, the data and what it means. Warnings and errors stand out in colour.
+**By ID** has one line per ID instead, with the latest data, the count and the measured period.
+
+- **Meaning.** With a [device profile](#device-page) loaded, frames are named and their values shown
+  (*More → Names from the profile*).
+- **Search** finds an ID, a name or a value. **Pause** freezes the trace; the counters go on. Scrolled up, the
+  trace stays where you are; **Newest** goes back to the end.
+- **Right-click a line** to send a frame like it, to find its ID everywhere, or to copy it.
+- **More** also has: identical frames only once, hide what CAN Bench itself repeats, save the trace, write
+  everything to a text file as it happens, and a **comment** line, handy for "motor started here".
+- The **Transmit** panel at the right can be hidden there too.
 
 **Sending:** type the ID in hex (3 digits = 11-bit, more = 29-bit) and the data bytes, then **Send** or Enter.
+**Slcan command** (Slcan adapters only) sends raw Slcan text commands.
 
-## Periodic transmit
+## Repeated frames
 
-Click **Periodic** in the Send bar to open the list.
-
-- **Add from the Send bar** copies the current ID/data/flags into a new row.
-- Tick **On** to start a row. Each row has its own interval (1 ms – 60 s) and counts what it sent.
-- The arrow at the end of a row copies it back into the Send bar; the cross deletes it.
-- **Esc stops every row** (and every Device output), wherever you are in the window.
+- **Repeat** in the Send card adds the frame to the list below it.
+- The switch of a line starts it. Choose a line to edit its frame, name and interval (1 ms – 60 s) in the card
+  above; it can also be sent once, copied and deleted there. Each line counts what it sent.
+- **Esc stops every line** (and every Device output), wherever you are in the window.
 - Timing runs in the adapter thread, not in the window, so it keeps going while CAN Bench is minimised.
   With Slcan adapters expect a few ms of jitter, with Candlelight about 1 ms.
-- The list is saved automatically. Rows always start **off** after CAN Bench restarts.
+- The list is saved automatically. Lines always start **off** after CAN Bench restarts.
 
 ## Device page
 
 ![Device page: two BLDC-Driver motor cards, STOP, plots and the event log](images/device-light.png)
 
 The Device page is built from a **device profile** — a `.toml` file describing your protocol and
-the page itself (see the [profile reference](../profiles/README.md)). Load one with **Load profile**;
-CAN Bench remembers it. **Reload** re-reads the file after you edit it. **Apply** next to the bus
-settings copies the profile's bitrate to the CAN Terminal page (while the adapter is closed).
-**FD frames** sends the profile's commands, outputs and sequence frames as CAN FD with bit-rate switch
-while the adapter is open in CAN FD mode (*Sent as classic CAN* next to it says when the adapter is open in classic mode, where
-they stay classic). It starts as the profile's `fd_frames` says.
+the page itself (see the [profile reference](../profiles/README.md)). Load one on the page; CAN Bench remembers
+it. The **Profile** menu loads another, reads the file again after you edit it, unloads it, forgets all values
+and starts the layout editor. It also says whether the Traffic page names frames, and whether the profile's
+commands, outputs and scripts are sent as CAN FD with bit-rate switch (that starts as the profile's `fd_frames`
+says; an adapter that is open for classic CAN sends them as classic frames, and the page says so).
+
+If the connection is not set to the profile's bus speed, a line at the top says so, and **Use the profile's**
+puts it right while the adapter is closed. **Stop all** at the top right is always there: red while something
+is being sent, and the same as Esc.
 
 The page is a set of **cards** in columns. What a card shows depends on the profile — the BLDC-Driver
 example has one card per motor (node chosen in the card's title), a "Both" card with STOP, a plot
 card and a log. Typical pieces:
 
-- **Status** — online/offline, state badges, flag chips, large readouts, values that turn grey when
-  they stop arriving and red when they are in alarm.
-- **Sliders** — tick **Send** to transmit the value every period; presets set it with one click.
-  Unticking Send, **STOP** or **Esc** sends the profile's stop value once (for example 0 A).
+- **Status** — online/offline, state, flags, large readouts, and strips of values with a small curve of the last
+  seconds. Values turn pale when they stop arriving and red when they are in alarm.
+- **Sliders** — switch on **Send** to transmit the value every period; presets set it with one click.
+  Switching it off, **STOP** or **Esc** sends the profile's stop value once (for example 0 A).
   *Link* makes all cards' sliders move together.
-- **Buttons** — commands (their argument boxes sit next to them; replies, refusals and timeouts go to
-  the log), **sequences** (scripted tests, e.g. *Auto test*, with PASS/FAIL lines and a summary),
-  and windows such as *Settings…*. Buttons that need it ask before acting.
-- **Plots** — scrolling plots of chosen signals, one colour per card.
+- **Buttons** — commands (replies, refusals and timeouts go to the log), **sequences** (scripted tests, e.g.
+  *Auto test*, with PASS/FAIL lines and a summary), and windows such as the settings (the gear). Buttons that
+  need it ask before acting.
+- **Plots** — scrolling plots of chosen signals, one colour per card, with the latest values above. Click a name
+  to hide its line.
 - **Log** — command replies, test results, state changes the profile marks with `log_changes`, and
-  nodes going offline/online. **Copy log** copies every line to the clipboard; right-click a line for
+  nodes going offline/online. **Copy** copies every line to the clipboard; right-click a line for
   **Copy line** (the whole line, also when it is cut off with "…").
-- **Bus** — frame counters, bus errors, nodes heard, the running sequence, and a warning when another
-  node sends the same ID as your output (two controllers fighting).
+- **Bus** — bus errors, nodes heard, and a warning when another node sends the same ID as your output (two
+  controllers fighting).
 
-Collapse a card with the arrow before its title. Without cards in the profile you get the built-in cards: Nodes, Outputs,
-Commands, Sequences, Signals (tick values to plot them), Plot (with CSV export) and Log.
+Fold a card with the arrow at its right end. Without cards in the profile you get the built-in cards: Nodes,
+Outputs, Commands, Sequences, Signals (tick values to plot them), Plot (with CSV export) and Log.
 
 ### Arranging the page
 
 ![Edit layout mode](images/edit-layout.png)
 
-Click **Edit layout**. Drag cards by their dots to another place or column, drag the bars between columns
+Choose **Profile → Edit the layout**. Drag cards by their dots to another place or column, drag the bars between columns
 to change their widths, add or remove columns, hide cards with the cross and bring hidden or built-in
 cards back from the list in the bar above. **Save to profile** writes the arrangement into the profile's `[layout]`
 section (the rest of the file is kept); **Done** keeps it for this session; **Cancel** undoes.
@@ -175,50 +182,50 @@ change the node of the card it was started from (e.g. after you renumber a board
 BLDC-Driver boards. Open it and load `profiles/bldc-driver.toml` — everything above works, including
 the Auto test.
 
-![Settings window](images/settings-popup.png)
+![Settings window of a motor](images/settings-popup.png)
 
-A profile can open windows from a card (*Settings…*, *Firmware…* in the BLDC-Driver profile). The
-BLDC-Driver **Settings** window reads the board's settings when it opens and lists each one with its
-value now, an input that starts from that value (a drop-down where there is a fixed set of choices),
-and **Set**; the last column says when a change takes effect. **Firmware** shows the board, firmware
-and bootloader versions and updates the firmware over CAN with a progress bar.
+A profile can open windows from a card; in the BLDC-Driver profile the gear and the download arrow of a motor do.
+The page behind stays in use, so STOP is always in reach. The **settings** are read from the board when the
+window opens. Change one, and a blue **Set** appears next to it, with the value the board has now; once it is
+set, everything is read again. The line below a name says when a change takes effect, and the bar at the bottom
+whether something is not saved yet. **Firmware** shows the board, firmware and bootloader versions and updates
+the firmware over CAN with a progress bar.
 
 ![Firmware window](images/firmware-popup.png)
 
-## Firmware Update page
+## Firmware page
 
-![Firmware Update page](images/firmware.png)
+![Firmware page](images/firmware.png)
 
-1. **Adapter:** pick the adapter and click **Enter DFU mode**. (Already in DFU mode, e.g. booted with
-   the BOOT button? It is listed as *STM32 bootloader*.)
-2. **Firmware file:** click **Get latest from GitHub**, or **Add file** for a `.dfu`/`.bin`.
-   *Get latest* downloads the `.dfu` files of the latest release of
+The files are at the left, your adapter at the right, with one button for the next step.
+
+1. Choose the adapter at the right, and click **Enter DFU mode**. (Already in DFU mode, e.g. booted with the BOOT
+   button? It says so.)
+2. Choose the file. **Get the latest** downloads the `.dfu` files of the latest release of
    [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight/releases),
-   the CANable 2.5 firmware CAN Bench is developed and tested with.
-   **The right file is selected for you:** when the adapter runs a CANable 2.5 firmware, CAN Bench
-   reads its firmware type, board and processor as soon as you open this page (while the adapter is
-   not open on the CAN Terminal page), selects the matching file and says so above the list. The
-   adapter is remembered by its serial number, so it is still recognised after *Enter DFU mode*,
-   and the next time you use it. Files for the same board with the other firmware type are marked
-   *Fits (other type)*: Slcan = COM port, Candlelight = USB. Choosing a file
-   yourself always wins; a warning appears if it is not made for the detected board or processor.
-   An adapter that was already in DFU mode when CAN Bench first saw it (BOOT button) cannot be
-   recognised: pick the file for your board yourself.
+   the CANable 2.5 firmware CAN Bench is developed and tested with; **Add a file** takes a `.dfu`/`.bin`.
+   **The right file is chosen for you:** when the adapter runs a CANable 2.5 firmware, CAN Bench reads its
+   firmware type, board and processor as soon as you open this page (while the adapter is closed). The files
+   that fit are under *For your adapter*: *Recommended* is the same type as now, *The other type* is the same
+   board with the other firmware (Slcan = COM port, Candlelight = USB). The adapter is remembered by its serial
+   number, so it is still recognised in DFU mode, and the next time you use it. Choosing a file yourself always
+   wins; a warning appears if it is not made for the detected board or processor. An adapter that was already in
+   DFU mode when CAN Bench first saw it (BOOT button) cannot be recognised: choose the file for your board yourself.
 3. Click **Flash firmware**. The flash is erased, written and verified, then the adapter restarts.
-   If the selected file came from an older firmware release than the latest one on GitHub, CAN Bench
+   If the chosen file came from an older firmware release than the latest one on GitHub, CAN Bench
    asks first: **Download and flash** gets the new release and flashes the same file from it;
    **Flash this file anyway** keeps the old one.
 
 The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be repeated.
-**Back up firmware** reads the current flash into a file first, if you want to be able to go back.
-**Disable pin BOOT0** stops boards with a floating BOOT0 pin from starting in DFU mode by themselves.
+**More → Back up its firmware** reads the current flash into a file first, if you want to be able to go back.
+**Disable pin BOOT0**, in the same menu, stops boards with a floating BOOT0 pin from starting in DFU mode by themselves.
 
 ## Keyboard and command line
 
 | Key | Action |
 |---|---|
-| **Esc** | Stop all periodic rows, Device outputs (they send their stop values) and the running sequence |
-| **Enter** | In the Send bar / Slcan box / Comment box: send |
+| **Esc** | Stop all repeated frames, Device outputs (they send their stop values) and the running sequence |
+| **Enter** | In the Send card, the Slcan command and the comment: send |
 
 | Option | Meaning |
 |---|---|
@@ -231,10 +238,11 @@ The STM32 ROM bootloader cannot be overwritten, so a failed update can simply be
 | `--exit` | With `--sequence` / `--command`: print the results and quit; exit code 0 = all checks passed, 1 = failed or aborted. Handy for a test station: `can-bench --profile p.toml --open --sequence "Auto test" --node 1 --exit` |
 | `--file PATH` | With `--sequence`: the file a sequence's `pick_file` would ask for (for example the firmware image of **Update firmware**) |
 | `--yes` | With `--sequence`: answer OK to every question the sequence asks (`confirm`) |
-| `--device`, `--firmware`, `--settings`, `--periodic` | Start on the Device page / Firmware page / Settings / with the periodic list open |
+| `--device`, `--firmware`, `--settings`, `--periodic` | Start on the Device page / Firmware page / Settings / Traffic page |
 | `--look light`, `--look dark` | The theme for this run (`--dark` still works) |
 | `--no-update-check` | Do not ask GitHub for a new CAN Bench version at start |
 | `--updates` | Start on Settings → Updates and check for a new version |
+| `--board NAME --mcu NAME [--dfu]` | With `--demo --firmware`: show the page as if this adapter were plugged in (for the pictures) |
 | `--edit-layout`, `--popup TITLE` | Start in Edit layout mode / with a popup card open (used for these screenshots) |
 | `--screenshot FILE [--after SECONDS] [--click X,Y]` | Save a picture of the window and quit, without showing it. Clicks first if asked to (repeatable). `--shot-delay MS` still works |
 | `--autopilot` | Scripted demo session (with `--demo --profile profiles/bldc-driver.toml --open`) |
@@ -266,11 +274,11 @@ profile itself when you save it. The theme and the update options are in `settin
 | Problem | Try |
 |---|---|
 | Linux: "permission denied" when opening | The udev rules are missing or old: install `60-can-bench.rules` (the Arch package does), delete an old `/etc/udev/rules.d/99-can-bench.rules`, run `sudo udevadm control --reload && sudo udevadm trigger`, replug the adapter. |
-| Adapter not listed | Click the round arrow next to the list. Windows: Candlelight needs the WinUSB driver. Linux: install the udev rules and replug. |
+| Adapter not listed | Click the round arrow on the Connection page. Windows: Candlelight needs the WinUSB driver. Linux: install the udev rules and replug. |
 | "Cannot claim the adapter" | Another program (or another CAN Bench window) has it open. On Linux, check nothing else uses `can0`. |
-| Frames are sent but never acknowledged (no olive echo) | No other node on the bus, wrong baudrate, missing 120 Ω termination, or the adapter is in Silent mode. |
+| Frames are sent but never acknowledged (no check mark) | No other node on the bus, wrong baudrate, missing 120 Ω termination, or the adapter is in Silent mode. |
 | "Bus off" / error passive | Wrong baudrate or sample point, missing termination, CAN-H/CAN-L swapped. |
 | Profile does not load | The red message names the message, signal and field. Unknown keys are errors — check spelling. |
-| A sequence says "Open the adapter…" | Sequences need the adapter open on the CAN Terminal page. |
+| A sequence says "Open the adapter…" | Sequences need the adapter open. |
 | A node shows *missing* | Its heartbeat message did not arrive within `timeout_ms`; check `[nodes].heartbeat` names the right message. |
-| Periodic frames stall | The adapter's Tx buffer is full: no node is acknowledging, or the bus is overloaded (see Busload). |
+| Periodic frames stall | The adapter's Tx buffer is full: no node is acknowledging, or the bus is overloaded (see the bus load in the bar at the bottom). |

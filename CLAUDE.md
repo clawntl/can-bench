@@ -32,7 +32,8 @@ Other start flags (`--firmware`, `--updates`, `--look dark`, `--popup`, …) are
 See `docs/development.md` for the full map and the thread model. Key points:
 
 - `app/src/app.rs` is the window's state and logic; the pages are in `app/src/app/`: `shell.rs`
-  (list of pages, status bar, Settings), `terminal.rs`, `firmware.rs`, and `devtab.rs` + `dash.rs` (Device).
+  (list of pages, status bar, Settings), `connection.rs`, `traffic.rs` + `trace.rs`, `firmware.rs`, and
+  `devtab.rs` + `dash.rs` + `widgets.rs` (Device).
 - **The look is tidy-kit's**: use `tidy_ui` controls, and `look.rs` for what it lacks. No colours, fonts or
   emoji in the pages (a test checks the first two). Sunk = holds a value, raised = to press, blue =
   chosen or the main action.

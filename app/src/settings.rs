@@ -21,11 +21,13 @@ pub struct Settings {
     pub update_check: bool,
     /// Offer pre-releases as well.
     pub previews: bool,
+    /// Show what we send next to the trace.
+    pub transmit: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { look: Look::System, update_check: true, previews: false }
+        Self { look: Look::System, update_check: true, previews: false, transmit: true }
     }
 }
 
@@ -54,7 +56,7 @@ fn before(dir: &Path) -> Settings {
         "light" => Look::Light,
         _ => Look::System,
     };
-    Settings { look, update_check: word("update-check.txt") != "off", previews: false }
+    Settings { look, update_check: word("update-check.txt") != "off", ..Settings::default() }
 }
 
 #[cfg(test)]
@@ -68,7 +70,7 @@ mod tests {
         assert_eq!(before(&dir), Settings::default());
         std::fs::write(dir.join("theme.txt"), "dark").unwrap();
         std::fs::write(dir.join("update-check.txt"), "off\n").unwrap();
-        assert_eq!(before(&dir), Settings { look: Look::Dark, update_check: false, previews: false });
+        assert_eq!(before(&dir), Settings { look: Look::Dark, update_check: false, ..Settings::default() });
         std::fs::remove_dir_all(dir).unwrap();
     }
 

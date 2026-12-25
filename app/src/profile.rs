@@ -564,8 +564,14 @@ struct CardDef {
     popup: bool,
     /// a sequence to run when the popup opens (e.g. one that reads the settings it shows)
     on_open: Option<String>,
+    /// next to the title
+    #[serde(default)]
+    header: Vec<WidgetDef>,
     #[serde(default)]
     widgets: Vec<WidgetDef>,
+    /// below everything else, always in view in a popup
+    #[serde(default)]
+    footer: Vec<WidgetDef>,
 }
 
 /// Which nodes a plot series shows.
@@ -635,6 +641,9 @@ pub enum WidgetDef {
     Flags {
         signal: String,
         stale_ms: Option<u64>,
+        /// leave out the flags that are not set
+        #[serde(default)]
+        only_set: bool,
     },
     Online {
         online: Option<String>,
@@ -664,6 +673,45 @@ pub enum WidgetDef {
         inputs: bool,
         #[serde(default)]
         danger: bool,
+        /// the main action of its card
+        #[serde(default)]
+        primary: bool,
+        /// a picture instead of the label (see ICONS)
+        icon: Option<String>,
+    },
+    /// one setting on a line of its own: name and hint at the left, its inputs or its value at the right
+    Setting {
+        label: String,
+        hint: Option<String>,
+        command: Option<String>,
+        sequence: Option<String>,
+        /// on the button that sends it (default "Set")
+        apply: Option<String>,
+        /// a value to show (placeholders)
+        text: Option<String>,
+        /// what else belongs to it, e.g. buttons
+        #[serde(default)]
+        widgets: Vec<WidgetDef>,
+    },
+    /// widgets under a title
+    Section {
+        title: String,
+        widgets: Vec<WidgetDef>,
+    },
+    /// widgets behind a title to click
+    Details {
+        title: String,
+        #[serde(default)]
+        open: bool,
+        widgets: Vec<WidgetDef>,
+    },
+    /// several groups of widgets, one of them shown
+    Tabs {
+        tabs: Vec<TabDef>,
+    },
+    /// a strip of values, each with its name
+    Values {
+        items: Vec<ValueDef>,
     },
     Link {
         output: String,
@@ -716,6 +764,41 @@ pub enum WidgetDef {
     Commands,
     Sequences,
     PlotTicked,
+}
+
+/// The pictures a button can have.
+pub const ICONS: [&str; 11] = ["gear", "download", "folder", "play", "reset", "plus", "power", "sliders", "swap", "grid", "window"];
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct TabDef {
+    pub title: String,
+    pub widgets: Vec<WidgetDef>,
+}
+
+/// One value of a `values` strip: a signal, or text with placeholders.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ValueDef {
+    pub label: String,
+    pub signal: Option<String>,
+    pub text: Option<String>,
+    pub stale_ms: Option<u64>,
+    /// a small curve of the last seconds below it
+    #[serde(default)]
+    pub trend: bool,
+}
+
+impl WidgetDef {
+    /// The widgets inside this one.
+    pub fn inner(&self) -> Vec<&[WidgetDef]> {
+        match self {
+            WidgetDef::Row { widgets } | WidgetDef::Section { widgets, .. } | WidgetDef::Details { widgets, .. } | WidgetDef::Setting { widgets, .. } => vec![widgets],
+            WidgetDef::Grid { rows, .. } => rows.iter().map(Vec::as_slice).collect(),
+            WidgetDef::Tabs { tabs } => tabs.iter().map(|t| t.widgets.as_slice()).collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -825,7 +908,9 @@ pub struct Card {
     pub color: Option<String>,
     pub popup: bool,
     pub on_open: Option<String>,
+    pub header: Vec<WidgetDef>,
     pub widgets: Vec<WidgetDef>,
+    pub footer: Vec<WidgetDef>,
 }
 
 pub struct Sequence {
@@ -957,6 +1042,8 @@ impl Profile {
                 color,
                 popup: c.popup,
                 on_open: c.on_open.clone(),
+                header: c.header.clone(),
+                footer: c.footer.clone(),
                 widgets: c.widgets.clone(),
             };
             if c.instances.is_empty() {
@@ -1077,14 +1164,8 @@ impl Profile {
         fn walk(p: &Profile, ws: &[WidgetDef], f: &mut dyn FnMut(&WidgetDef) -> Result<(), String>) -> Result<(), String> {
             for w in ws {
                 f(w)?;
-                match w {
-                    WidgetDef::Row { widgets } => walk(p, widgets, f)?,
-                    WidgetDef::Grid { rows, .. } => {
-                        for r in rows {
-                            walk(p, r, f)?;
-                        }
-                    }
-                    _ => {}
+                for inner in w.inner() {
+                    walk(p, inner, f)?;
                 }
             }
             Ok(())
@@ -1099,8 +1180,31 @@ impl Profile {
                     return Err(format!("{wname}: on_open: no sequence called \"{s}\""));
                 }
             }
-            walk(self, &c.widgets, &mut |w| {
+            let all = [c.header.as_slice(), &c.widgets, &c.footer].concat();
+            walk(self, &all, &mut |w| {
                 match w {
+                    WidgetDef::Setting { label, hint, command, sequence, text, .. } => {
+                        match (command, sequence) {
+                            (Some(_), Some(_)) => return Err(format!("{wname}: setting \"{label}\" needs one of command or sequence, not both")),
+                            (Some(c), _) if !self.commands.iter().any(|x| &x.name == c) => return Err(format!("{wname}: setting \"{label}\": no command called \"{c}\"")),
+                            (_, Some(s)) if !self.sequences.iter().any(|x| &x.name == s) => return Err(format!("{wname}: setting \"{label}\": no sequence called \"{s}\"")),
+                            _ => {}
+                        }
+                        for t in [hint, text].into_iter().flatten() {
+                            check_text(t, &keys, &names, &wname)?;
+                        }
+                    }
+                    WidgetDef::Tabs { tabs } if tabs.is_empty() => return Err(format!("{wname}: tabs needs at least one tab")),
+                    WidgetDef::Values { items } => {
+                        for i in items {
+                            match (&i.signal, &i.text) {
+                                (Some(s), None) => sig(s, &wname)?,
+                                (None, Some(t)) if !i.trend => check_text(t, &keys, &names, &wname)?,
+                                (None, Some(_)) => return Err(format!("{wname}: value \"{}\": trend needs a signal", i.label)),
+                                _ => return Err(format!("{wname}: value \"{}\" needs exactly one of signal or text", i.label)),
+                            }
+                        }
+                    }
                     WidgetDef::Text { text, .. } => check_text(text, &keys, &names, &wname)?,
                     WidgetDef::Value { signal, .. } | WidgetDef::Badge { signal, .. } | WidgetDef::Flags { signal, .. } => sig(signal, &wname)?,
                     WidgetDef::Ids { messages } => {
@@ -1123,7 +1227,10 @@ impl Profile {
                             return Err(format!("{wname}: no output called \"{output}\""));
                         }
                     }
-                    WidgetDef::Button { command, sequence, open, action, output, .. } => {
+                    WidgetDef::Button { command, sequence, open, action, output, icon, .. } => {
+                        if let Some(i) = icon.as_ref().filter(|i| !ICONS.contains(&i.as_str())) {
+                            return Err(format!("{wname}: no icon called \"{i}\"; there are {}", ICONS.join(", ")));
+                        }
                         let n = [command.is_some(), sequence.is_some(), open.is_some(), action.is_some()].iter().filter(|x| **x).count();
                         if n != 1 {
                             return Err(format!("{wname}: a button needs exactly one of command, sequence, open or action"));

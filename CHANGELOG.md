@@ -9,7 +9,17 @@ turns that heading into the new version, and the section becomes the release not
   the bottom of every page, and light and dark colours that can follow your desktop.
 - **Settings** has the theme, the firmware folder and the updates. Updates can also offer previews or
   install a certain version.
-- Popup windows can be scrolled, and Device page sliders show where zero is.
+- **New pages.** *Connection* has the adapter and how the bus is. *Traffic* has the trace, now in columns and with a
+  search, one line per ID, and sending and repeating frames at the right. Right-click a line to send one like it.
+  *Firmware* shows the files that fit your adapter first, and one button for the next step.
+- **Device page:** settings windows are calm lines in tabs. A **Set** button is there only for what you changed,
+  next to the value the board has now, and a bar at the bottom says what is not saved. Cards have their main
+  buttons in the title, values with small curves, and details that stay out of the way. Plots show the latest
+  values; click a name to hide its line. **Stop all** is always at the top.
+- **Device profiles** can use all of that: new widgets `setting`, `tabs`, `section`, `details` and `values`, a
+  `header` and `footer` for cards, `icon` and `primary` for buttons, `only_set` for flags. Profiles you have keep
+  working; the bundled BLDC-Driver profile now needs this version.
+- The bus load is in the bar at the bottom instead of the trace (and in the log file, as before).
 - New: a **Debian / Ubuntu** package.
 - **Windows installer:** it is a new one. Versions up to 0.3.9 cannot start it by themselves: download
   `can-bench-…-windows-x64-setup.exe` once and run it. It updates your installation and keeps your settings.

@@ -1,5 +1,5 @@
 //! Demo bus (`--demo`): a virtual adapter with two simulated BLDC-Driver nodes
-//! (github.com/clawntl/BLDC-Driver, CAN protocol 4), so the Device page and
+//! (github.com/clawntl/BLDC-Driver, CAN protocol 11, without its calibrations and bootloader), so the Device page and
 //! profiles/bldc-driver.toml can be tried — and screenshotted — without hardware.
 //! The motor model is deliberately simple: it only has to look plausible.
 
@@ -18,7 +18,14 @@ struct Node {
     last_status: Instant,
     pending_node_id: u8,
     invert: bool,
+    unsaved: bool,
+    /// what Revert goes back to: node ID, inverted
+    saved: (u8, bool),
+    /// GET_PARAM / SET_PARAM values from 0x20 on
+    params: Vec<(u8, f32)>,
 }
+
+const PARAMS: [(u8, f32); 11] = [(0x20, 3.0), (0x21, 300.0), (0x22, 0.00053), (0x23, 1.0), (0x24, 3.0), (0x25, 0.0), (0x26, 11.0), (0x27, 2.8), (0x28, 0.00024), (0x29, 320.0), (0x2A, 2.0)];
 
 pub struct Sim {
     nodes: Vec<Node>,
@@ -51,6 +58,9 @@ impl Sim {
                 last_status: now,
                 pending_node_id: n as u8,
                 invert: n == 2,
+                unsaved: false,
+                saved: (n as u8, n == 2),
+                params: PARAMS.to_vec(),
             })
             .collect();
         Sim { nodes, t0: now, last_step: now }
@@ -86,8 +96,8 @@ impl Sim {
                 nd.foc_done_at = Some(now + std::time::Duration::from_millis(1200));
                 None
             }
-            0x20 => Some(vec![0x20, 4, 1, 3, 0, 96, 0, 0]),
-            0x21 => Some(with_f32(vec![0x21, *f.data.get(1).unwrap_or(&0), nd.pending_node_id, nd.invert as u8 | 0x02], 1.234)),
+            0x20 => Some(vec![0x20, 11, 1, 12, 0, 96, 1, 0]),
+            0x21 => Some(with_f32(vec![0x21, *f.data.get(1).unwrap_or(&0), nd.pending_node_id, nd.invert as u8 | 0x02 | (nd.unsaved as u8) << 3], 1.234)),
             0x22 => {
                 let param = *f.data.get(1).unwrap_or(&0);
                 let v = f.data.get(2..6).map(|b| f32::from_be_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(f32::NAN);
@@ -104,12 +114,37 @@ impl Sim {
                         nd.vel_interval_ms = v as u64;
                         true
                     }
-                    _ => false,
+                    p => match nd.params.iter_mut().find(|x| x.0 == p) {
+                        Some(x) if v.is_finite() => {
+                            x.1 = v;
+                            true
+                        }
+                        _ => false,
+                    },
                 };
+                nd.unsaved |= ok && param != 0x10;
                 Some(with_f32(vec![0x22, param, if ok { 0 } else { 2 }], v))
             }
             0x23 => Some(vec![0x23, *f.data.get(1).unwrap_or(&0), if nd.state == 2 { 0 } else { 3 }]),
-            0x24..=0x26 => Some(vec![cmd, 0]),
+            0x24..=0x26 => {
+                if cmd == 0x24 {
+                    nd.saved = (nd.pending_node_id, nd.invert);
+                } else {
+                    (nd.pending_node_id, nd.invert) = nd.saved;
+                    nd.params = PARAMS.to_vec();
+                }
+                nd.unsaved = false;
+                Some(vec![cmd, 0])
+            }
+            0x28 => {
+                let param = *f.data.get(1).unwrap_or(&0);
+                let v = match param {
+                    0x10 => Some(nd.vel_interval_ms as f32),
+                    0x30 => Some(if nd.state == 2 { 9870.0 } else { 0.0 }),
+                    p => nd.params.iter().find(|x| x.0 == p).map(|x| x.1),
+                };
+                Some(with_f32(vec![0x28, param, if v.is_some() { 0 } else { 1 }], v.unwrap_or(0.0)))
+            }
             0x27 => match f.data.get(1).copied().unwrap_or(0) {
                 0 => Some(vec![0x27, 0, 0, 0, 0, 3, 2, 0]),
                 p @ 1..=5 => {

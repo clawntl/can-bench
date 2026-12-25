@@ -634,7 +634,7 @@ fn run_slcan(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result
 fn run_demo(cfg: &OpenConfig, crx: &Receiver<Cmd>, send: &dyn Fn(Ev)) -> Result<(), String> {
     let mut sim = crate::sim::Sim::new();
     let desc = format!("Demo bus, {} baud (simulated)", timing::fmt_baud(cfg.nominal.0 as f64));
-    send(Ev::Info("Demo bus: nodes 1 and 2 run a simulated BLDC-Driver (protocol 4). Load profiles/bldc-driver.toml on the Device page.".into()));
+    send(Ev::Info("Demo bus: nodes 1 and 2 run a simulated BLDC-Driver (protocol 11). Load profiles/bldc-driver.toml on the Device page.".into()));
     send(Ev::Opened { fd: cfg.data.is_some(), desc });
     let mut sched = Scheduler::default();
     let mut out: Vec<(CanFrame, Option<usize>)> = Vec::new();

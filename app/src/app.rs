@@ -1,5 +1,5 @@
 //! The window: state and logic. The pages are in `app/`: `shell.rs` (list of pages, status bar,
-//! settings), `terminal.rs`, `dash.rs` (Device) and `firmware.rs`.
+//! settings), `connection.rs`, `traffic.rs`, `dash.rs` (Device) and `firmware.rs`.
 
 use crate::can::{self, CanFrame};
 use crate::device::{self, AdapterRef, BusMode, Cmd, Ev, FwEv, FwTask, Link, OpenConfig};
@@ -17,19 +17,23 @@ use tidy_store::Store;
 use tidy_ui::Theme;
 use tidy_update_ui::Updates;
 
+mod connection;
 mod dash;
 mod devtab;
 mod firmware;
 mod ink;
 mod shell;
-mod terminal;
+mod trace;
+mod traffic;
+mod widgets;
 use devtab::{DevState, OUTPUT_TAG};
+use trace::{Line, Trace};
 pub use shell::Restart;
 
 const NOMINAL: [u32; 14] = [5_000, 10_000, 20_000, 33_333, 50_000, 62_500, 83_333, 100_000, 125_000, 250_000, 500_000, 800_000, 1_000_000, 0];
 const DATA: [u32; 9] = [1_000_000, 2_000_000, 4_000_000, 5_000_000, 8_000_000, 10_000_000, 500_000, 3_000_000, 0];
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Tx,
     Rx,
@@ -42,28 +46,32 @@ enum Kind {
 }
 
 impl Kind {
-    /// Its colour in the trace and the logs, made from those of the theme.
+    /// Its colour in the logs, made from those of the theme.
     fn ink(self, t: &Theme) -> Color32 {
         match self {
-            Kind::Tx => t.accent,
+            Kind::Tx | Kind::Info => t.dim,
             Kind::Rx => t.good,
             Kind::Echo => t.good.lerp_to_gamma(t.warning, 0.55),
-            Kind::Info => t.accent.lerp_to_gamma(t.error, 0.55),
             Kind::Text | Kind::Note => t.text,
             Kind::Warn => t.warning,
             Kind::Err => t.error,
         }
     }
-}
 
-struct Line {
-    t: String,
-    kind: Kind,
-    text: String,
+    /// The dot before its line in a log, if it stands out from the others.
+    fn dot(self, t: &Theme) -> Option<Color32> {
+        matches!(self, Kind::Rx | Kind::Warn | Kind::Err).then(|| self.ink(t))
+    }
+
+    fn words(self) -> crate::look::Tone {
+        if matches!(self, Kind::Tx | Kind::Info) { crate::look::Tone::Dim } else { crate::look::Tone::Plain }
+    }
 }
 
 struct IdStat {
     frame: CanFrame,
+    /// what it means, by the profile
+    dec: String,
     count: u64,
     last: Instant,
     period_ms: f64,
@@ -71,7 +79,8 @@ struct IdStat {
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Tab {
-    Terminal,
+    Connection,
+    Traffic,
     Device,
     Firmware,
     Settings,
@@ -114,10 +123,13 @@ pub struct App {
     is_open: bool,
     link_fd: bool,
     link_desc: String,
+    /// why the adapter does not open, or is closed
+    problem: Option<String>,
     identify: bool,
     // trace
-    trace: Vec<Line>,
-    autoscroll: bool,
+    trace: Trace,
+    /// go to the newest line, once
+    to_newest: bool,
     paused: bool,
     seen: HashSet<CanFrame>,
     table: BTreeMap<(bool, u32), IdStat>,
@@ -130,7 +142,8 @@ pub struct App {
     tx: TxSpec,
     // periodic transmit
     periodic: Vec<Entry>,
-    show_periodic: bool,
+    /// the frame of the list that is being changed
+    editing: Option<usize>,
     hide_periodic_tx: bool,
     raw_cmd: String,
     // stats
@@ -171,6 +184,9 @@ pub struct App {
     /// adapters (by label) whose firmware was already asked automatically
     fw_detect_tried: HashSet<String>,
     fw_identify: bool,
+    fw_messages_open: bool,
+    /// for pictures: as if the adapter were in DFU mode
+    fw_posed: bool,
     // the app itself
     settings: Store<Settings>,
     /// `--look`, `--dark`: until the theme is changed. With the setting it stands in for.
@@ -230,7 +246,7 @@ impl App {
         }
         let mut app = App {
             ctx: ctx.clone(),
-            tab: Tab::Terminal,
+            tab: Tab::Connection,
             adapters: Vec::new(),
             sel: 0,
             nom_baud: 500_000,
@@ -252,9 +268,10 @@ impl App {
             is_open: false,
             link_fd: false,
             link_desc: String::new(),
+            problem: None,
             identify: false,
-            trace: Vec::new(),
-            autoscroll: true,
+            trace: Trace::default(),
+            to_newest: false,
             paused: false,
             seen: HashSet::new(),
             table: BTreeMap::new(),
@@ -265,7 +282,7 @@ impl App {
             base_wall: chrono::Local::now(),
             tx: TxSpec::default(),
             periodic: periodic::load(&periodic_file()),
-            show_periodic: false,
+            editing: None,
             hide_periodic_tx: false,
             raw_cmd: String::new(),
             rx_count: 0,
@@ -294,6 +311,8 @@ impl App {
             fw_known: fwmatch::Known::load(&known_adapters_file()),
             fw_detect_tried: HashSet::new(),
             fw_identify: false,
+            fw_messages_open: false,
+            fw_posed: false,
             settings,
             look_once,
             section: shell::Section::General,
@@ -310,16 +329,9 @@ impl App {
             seq_file: None,
             seq_yes: false,
         };
-        app.note(Kind::Tx, "Blue:   packets sent to the CAN bus");
-        app.note(Kind::Rx, "Green:  packets received from the CAN bus");
-        app.note(Kind::Echo, "Olive:  echo of sent packets that were acknowledged");
-        app.note(Kind::Info, "Purple: adapter information");
         app.refresh();
         app.scan_firmware();
         app.sync_periodic();
-        if flag("--firmware") {
-            app.tab = Tab::Firmware;
-        }
         // command-line options used for demos and documentation screenshots
         if let Some(p) = arg("--profile") {
             app.dev.load(PathBuf::from(p));
@@ -331,6 +343,9 @@ impl App {
         }
         if flag("--open") {
             app.open(ctx);
+        }
+        if app.link.is_some() || flag("--periodic") {
+            app.tab = Tab::Traffic;
         }
         if flag("--edit-layout") {
             app.dev.edit = Some(devtab::Edit { before: (app.dev.layout.clone(), app.dev.widths.clone()), drag: None });
@@ -359,8 +374,16 @@ impl App {
         if flag("--device") {
             app.tab = Tab::Device;
         }
+        if let Some(board) = arg("--board").filter(|_| !live) {
+            app.fw_board = Some(Detected { kind: "Candlelight".into(), board, mcu: arg("--mcu").unwrap_or_default() });
+            app.fw_posed = flag("--dfu");
+            app.auto_select_firmware();
+        }
+        if flag("--firmware") {
+            app.tab = Tab::Firmware;
+        }
         if flag("--periodic") {
-            app.show_periodic = true;
+            app.settings.value.transmit = true;
         }
         if flag("--settings") {
             app.tab = Tab::Settings;
@@ -380,14 +403,24 @@ impl App {
     }
 
     fn push(&mut self, at: Instant, kind: Kind, text: String) {
-        let t = self.stamp(at);
+        self.push_line(Line::new(self.stamp(at), kind, text));
+    }
+
+    fn push_line(&mut self, line: Line) {
+        self.log_to_file(&line.t, &line.full_text());
+        self.trace.push(line);
+    }
+
+    /// A line for the file only: the trace shows it in another way.
+    fn log_to_file(&mut self, t: &str, text: &str) {
         if let Some((w, _)) = &mut self.logfile {
             let _ = writeln!(w, "{t}  {text}");
         }
-        self.trace.push(Line { t, kind, text });
-        if self.trace.len() > 50_000 {
-            self.trace.drain(..10_000);
-        }
+    }
+
+    fn push_frame(&mut self, at: Instant, kind: Kind, f: &CanFrame, dec: String) {
+        let text = if self.dev.decode_trace { dec } else { String::new() };
+        self.push_line(Line { frame: Some(f.clone()), ..Line::new(self.stamp(at), kind, text) });
     }
 
     fn note(&mut self, kind: Kind, text: &str) {
@@ -496,28 +529,25 @@ impl App {
     }
 
     fn open(&mut self, ctx: &egui::Context) {
-        let Some(adapter) = self.selected() else {
-            self.note(Kind::Err, "No adapter selected. Connect a CANable and click Refresh.");
-            return;
-        };
-        let filters = match can::parse_filters(&self.filters) {
-            Ok(f) => f,
-            Err(e) => {
-                self.note(Kind::Err, &e);
-                return;
-            }
-        };
+        if let Err(e) = self.try_open(ctx) {
+            self.note(Kind::Err, &e);
+            self.problem = Some(e);
+        }
+    }
+
+    fn try_open(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        self.problem = None;
+        let adapter = self.selected().ok_or("No adapter found. Plug in a CANable.")?;
+        let filters = can::parse_filters(&self.filters)?;
         let caps = self.board_caps();
         if let Some((board, c)) = &caps {
             if self.fd && !c.can_fd {
-                self.note(Kind::Err, &format!("{board} supports classic CAN only: switch off CAN FD."));
-                return;
+                return Err(format!("{board} supports classic CAN only: switch off CAN FD."));
             }
             let fastest = if self.fd { self.baud(true).max(self.baud(false)) } else { self.baud(false) };
             if fastest > c.max_bitrate {
                 let max = crate::timing::fmt_baud(c.max_bitrate as f64);
-                self.note(Kind::Err, &format!("{board}: its CAN transceiver allows at most {max} baud."));
-                return;
+                return Err(format!("{board}: its CAN transceiver allows at most {max} baud."));
             }
         }
         // a hidden termination switch must not be sent
@@ -538,6 +568,7 @@ impl App {
         let c = ctx.clone();
         self.link = Some(device::open(cfg, move || c.request_repaint()));
         self.bus_state = ("Opening…".into(), 0);
+        Ok(())
     }
 
     fn close(&mut self) {
@@ -572,8 +603,8 @@ impl App {
                 }
                 Ev::Rx(f) => {
                     self.rx_count += 1;
-                    self.update_table(&f, at);
                     let (dec, results) = self.dev.on_frame(&f, at, true);
+                    self.update_table(&f, at, &dec);
                     for (k, t) in results {
                         self.dev_log(k, t);
                     }
@@ -583,8 +614,7 @@ impl App {
                     if self.suppress && !self.seen.insert(f.clone()) {
                         continue;
                     }
-                    let text = if self.dev.decode_trace && !dec.is_empty() { format!("{}    ⇒ {dec}", f.display()) } else { f.display() };
-                    self.push(at, Kind::Rx, text);
+                    self.push_frame(at, Kind::Rx, &f, dec);
                 }
                 Ev::Tx(_, Some(device::BULK_TAG)) => self.tx_count += 1, // a script's send_bytes: not traced
                 Ev::Tx(f, tag) => {
@@ -604,20 +634,27 @@ impl App {
                     }
                     let (dec, _) = self.dev.on_frame(&f, at, false);
                     if !self.paused && !(tag.is_some() && self.hide_periodic_tx) {
-                        let text = if self.dev.decode_trace && !dec.is_empty() { format!("{}    ⇒ {dec}", f.display()) } else { f.display() };
-                        self.push(at, Kind::Tx, text);
+                        self.push_frame(at, Kind::Tx, &f, dec);
                     }
                 }
                 Ev::Echo(f) => {
                     self.echo_count += 1;
                     if !self.paused {
-                        self.push(at, Kind::Echo, f.display());
+                        // a check mark at the frame; a line of its own only if that is not there
+                        if self.trace.acknowledge(&f) {
+                            let t = self.stamp(at);
+                            self.log_to_file(&t, &f.display());
+                        } else if !self.hide_periodic_tx {
+                            self.push_frame(at, Kind::Echo, &f, String::new());
+                        }
                     }
                 }
                 Ev::Busload(p) => {
                     self.busload = Some((p, at));
+                    // the bar at the bottom shows it
                     if p > 0 && !self.paused {
-                        self.push(at, Kind::Info, format!("Busload: {p} %"));
+                        let t = self.stamp(at);
+                        self.log_to_file(&t, &format!("Busload: {p} %"));
                     }
                 }
                 Ev::Opened { fd, desc } => {
@@ -627,11 +664,17 @@ impl App {
                     self.link_desc = desc;
                     self.bus_state = ("Bus Active".into(), 0);
                     self.push(at, Kind::Note, "Adapter is open".into());
+                    self.dev.read_since = Some(Instant::now());
                     self.sync_periodic();
                 }
                 Ev::Closed(err) => {
                     if let Some(e) = err {
-                        self.push(at, Kind::Err, e);
+                        self.push(at, Kind::Err, e.clone());
+                        // it did not open: back to where that is put right
+                        if !self.is_open && self.tab == Tab::Traffic {
+                            self.tab = Tab::Connection;
+                        }
+                        self.problem = Some(e);
                     }
                     self.push(at, Kind::Note, "Adapter closed".into());
                     closed = true;
@@ -653,7 +696,7 @@ impl App {
         }
     }
 
-    fn update_table(&mut self, f: &CanFrame, at: Instant) {
+    fn update_table(&mut self, f: &CanFrame, at: Instant, dec: &str) {
         let key = (f.ext, f.id);
         match self.table.get_mut(&key) {
             Some(s) => {
@@ -662,9 +705,10 @@ impl App {
                 s.count += 1;
                 s.last = at;
                 s.frame = f.clone();
+                s.dec = dec.into();
             }
             None => {
-                self.table.insert(key, IdStat { frame: f.clone(), count: 1, last: at, period_ms: 0.0 });
+                self.table.insert(key, IdStat { frame: f.clone(), dec: dec.into(), count: 1, last: at, period_ms: 0.0 });
             }
         }
     }
@@ -684,7 +728,7 @@ impl App {
     fn sync_periodic(&mut self) {
         let mut jobs = Vec::new();
         for (i, e) in self.periodic.iter_mut().enumerate() {
-            // before opening, FD rows are checked against the 'CAN FD' tick box
+            // before opening, FD rows are checked against the CAN FD setting
             let fd_ok = if self.is_open { self.link_fd } else { self.fd };
             match e.spec.build(fd_ok, self.pad8) {
                 Ok(frame) => {
@@ -757,7 +801,7 @@ impl App {
             std::thread::sleep(Duration::from_millis(200));
             self.poll_link();
         }
-        self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Note, text: what.to_string() });
+        self.fw_log.push(Line::new(self.stamp(Instant::now()), Kind::Note, what.to_string()));
         self.fw_progress = None;
         let c = ctx.clone();
         self.fw_rx = Some(device::run_fw(task, move || c.request_repaint()));
@@ -795,7 +839,7 @@ impl App {
                         1 => Kind::Warn,
                         _ => Kind::Err,
                     };
-                    self.fw_log.push(Line { t: self.stamp(Instant::now()), kind, text: s });
+                    self.fw_log.push(Line::new(self.stamp(Instant::now()), kind, s));
                 }
                 FwEv::Progress(p, s) => self.fw_progress = Some((p, s)),
                 FwEv::Done => done = true,
@@ -817,8 +861,8 @@ impl App {
                         let ctx = self.ctx.clone();
                         self.fw_start(&ctx, FwTask::Flash(file, leave), &format!("Flashing {name}"));
                     }
-                    (true, None) => self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Err, text: format!("The latest release has no file called {name}; nothing was flashed. Choose a file.") }),
-                    (false, _) => self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Err, text: "The download did not finish; nothing was flashed.".into() }),
+                    (true, None) => self.fw_log.push(Line::new(self.stamp(Instant::now()), Kind::Err, format!("The latest release has no file called {name}; nothing was flashed. Choose a file."))),
+                    (false, _) => self.fw_log.push(Line::new(self.stamp(Instant::now()), Kind::Err, "The download did not finish; nothing was flashed.".into())),
                 }
             }
         }
@@ -892,7 +936,7 @@ impl App {
     }
 
     /// Firmware page, every frame: work out which adapter is selected and what it is.
-    /// - normal mode: ask its firmware once (only while it is not open on the CAN Terminal page,
+    /// - normal mode: ask its firmware once (only while it is not open,
     ///   since a firmware task closes the connection);
     /// - DFU mode: the bootloader cannot say, so use what was detected under its serial number.
     fn detect_adapter(&mut self, ctx: &egui::Context) {
@@ -907,7 +951,7 @@ impl App {
             }
             if let (AdapterRef::Bootloader { .. }, Some(d)) = (&a, &self.fw_board) {
                 let text = format!("Recognised this adapter from before: {}.", d.describe());
-                self.fw_log.push(Line { t: self.stamp(Instant::now()), kind: Kind::Info, text });
+                self.fw_log.push(Line::new(self.stamp(Instant::now()), Kind::Info, text));
             }
             self.auto_select_firmware();
         }
@@ -939,13 +983,14 @@ impl eframe::App for App {
 
         self.frame(ui);
 
+        self.read_popup(&ctx);
         if self.is_open && self.start_seq.is_some() {
             self.start_run(&ctx);
         } else if self.start_seq.is_some() && self.exit_after_seq.is_some() {
             // --exit (scripted): don't wait for ever on an adapter that didn't open
             if self.started.elapsed() > Duration::from_secs(5) {
                 self.start_seq = None;
-                self.cli_fail("--exit: the CAN adapter is not open (not connected, the wrong one selected on the CAN Terminal page, or open in another program)");
+                self.cli_fail("--exit: the CAN adapter is not open (not connected, the wrong one chosen on the Connection page, or open in another program)");
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }

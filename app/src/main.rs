@@ -57,7 +57,14 @@ mod tests {
     /// does not have is in `look.rs`, drawn with its theme.
     #[test]
     fn the_look_is_left_to_the_kit() {
-        let files = [("app.rs", include_str!("app.rs")), ("app/dash.rs", include_str!("app/dash.rs")), ("app/devtab.rs", include_str!("app/devtab.rs"))];
+        let files = [
+            ("app.rs", include_str!("app.rs")),
+            ("app/connection.rs", include_str!("app/connection.rs")),
+            ("app/traffic.rs", include_str!("app/traffic.rs")),
+            ("app/dash.rs", include_str!("app/dash.rs")),
+            ("app/devtab.rs", include_str!("app/devtab.rs")),
+            ("app/firmware.rs", include_str!("app/firmware.rs")),
+        ];
         for (file, code) in files {
             for own in ["from_rgb(", "Color32::WHITE", "FontId", "Visuals", "set_visuals", "RichText"] {
                 assert!(!code.contains(own), "{file} uses {own}");

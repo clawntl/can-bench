@@ -1434,32 +1434,38 @@ instances = [
   { title = "Left motor", node = 1, color = "#268bd2" },
   { title = "Right motor", node = 2, color = "#d33682" },
 ]
-widgets = [
-  { type = "ids", messages = ["current_cmd", "command", "telemetry"] },
-  { type = "text", small = true, text = "{model_1.chars}{model_2.chars}{model_3.chars}{model_4.chars}{model_5.chars} · fw {info.fw_major}.{info.fw_minor}.{info.fw_patch} · protocol {info.protocol}", stale_ms = 86400000, stale_text = "firmware: press Info" },
-  { type = "row", widgets = [
-    { type = "online", online = "driver online", offline = "no status" },
-    { type = "badge", signal = "status.state", stale_ms = 600, colors = { RUNNING = "green", IDLE = "gray", FAULT = "red" } },
-    { type = "value", signal = "velocity.velocity", large = true, stale_ms = 600 },
-  ] },
-  { type = "flags", signal = "status.flags", stale_ms = 600 },
-  { type = "row", widgets = [
-    { type = "text", small = true, text = "battery {param_battery_cells.value} {param_battery_type.value}", stale_ms = 86400000, stale_text = "battery: press Info" },
-    { type = "flags", signal = "status.battery", stale_ms = 600 },
-  ] },
-  { type = "text", text = "{status.supply}   {status.input_current}   {status.power}", stale_ms = 600, stale_text = "– V   – A   – W" },
-  { type = "text", text = "commanded: {current_cmd.current}   measured q {velocity.current_q}  d {velocity.current_d}", stale_ms = 150, stale_text = "not sending (NaN / nothing: the driver times out to 0 A)" },
-  { type = "rate", message = "current_cmd", label = "current frames from another controller", gap_warn_ms = 100 },
-  { type = "text", small = true, text = "driver errors: {count:error} (last {error.code})   refused commands: {count:nack}" },
-  { type = "separator" },
+header = [
   { type = "button", command = "Start FOC" },
+  { type = "button", open = "Settings", icon = "gear" },
+  { type = "button", open = "Firmware", icon = "download" },
+]
+widgets = [
+  { type = "row", widgets = [
+    { type = "value", signal = "velocity.velocity", large = true, stale_ms = 600 },
+    { type = "badge", signal = "status.state", stale_ms = 600, colors = { RUNNING = "green", IDLE = "gray", FAULT = "red", BOOTLOADER = "orange" } },
+    { type = "online", online = "driver online", offline = "no status" },
+    { type = "flags", signal = "status.flags", stale_ms = 600, only_set = true },
+    { type = "flags", signal = "status.battery", stale_ms = 600, only_set = true },
+  ] },
   { type = "slider", output = "Motor current", presets = [-1.0, -0.5, -0.2, 0.0, 0.2, 0.5, 1.0] },
+  { type = "values", items = [
+    { label = "Supply", signal = "status.supply", stale_ms = 600, trend = true },
+    { label = "Input", signal = "status.input_current", stale_ms = 600, trend = true },
+    { label = "Power", signal = "status.power", stale_ms = 600, trend = true },
+    { label = "Motor (q)", signal = "velocity.current_q", stale_ms = 600, trend = true },
+  ] },
   { type = "row", widgets = [
     { type = "button", sequence = "Auto test", confirm = "Run the auto test on node {n}? The motor WILL spin." },
     { type = "button", sequence = "Bus-off test" },
     { type = "button", sequence = "Info" },
-    { type = "button", open = "Settings", label = "Settings…" },
-    { type = "button", open = "Firmware", label = "Firmware…" },
+  ] },
+  { type = "details", title = "Details", widgets = [
+    { type = "text", small = true, text = "Commanded {current_cmd.current}, measured q {velocity.current_q}, d {velocity.current_d}", stale_ms = 150, stale_text = "Not sending (NaN or nothing: the driver times out to 0 A)" },
+    { type = "rate", message = "current_cmd", label = "Current frames from another controller", gap_warn_ms = 100 },
+    { type = "text", small = true, text = "Driver errors: {count:error} (last {error.code}). Refused commands: {count:nack}" },
+    { type = "text", small = true, text = "Battery {param_battery_cells.value} {param_battery_type.value}", stale_ms = 86400000, stale_text = "Battery: press Info" },
+    { type = "text", small = true, text = "{model_1.chars}{model_2.chars}{model_3.chars}{model_4.chars}{model_5.chars}, firmware {info.fw_major}.{info.fw_minor}.{info.fw_patch}, protocol {info.protocol}", stale_ms = 86400000, stale_text = "Firmware: press Info" },
+    { type = "ids", messages = ["current_cmd", "command", "telemetry"] },
   ] },
 ]
 
@@ -1468,9 +1474,8 @@ title = "Both"
 widgets = [
   { type = "row", widgets = [
     { type = "button", sequence = "Start FOC both" },
-    { type = "link", output = "Motor current", label = "Link sliders + Send" },
-    { type = "button", action = "abort", label = "Abort test" },
     { type = "button", action = "stop", label = "STOP both  (Esc)", danger = true },
+    { type = "link", output = "Motor current", label = "Link sliders + Send" },
   ] },
   { type = "bus" },
 ]
@@ -1478,161 +1483,95 @@ widgets = [
 [[card]]
 title = "Velocity and current"
 widgets = [
-  { type = "plot", title = "Shaft velocity (rad/s)", seconds = 20, height = 180, min_range = 5, series = [{ signal = "velocity.velocity", node = "cards" }] },
-  { type = "plot", title = "Commanded current (A)", seconds = 20, height = 100, min_range = 0.5, series = [{ signal = "current_cmd.current", node = "cards" }] },
-  { type = "plot", title = "Measured q current (A)", seconds = 20, height = 100, min_range = 0.5, series = [{ signal = "velocity.current_q", node = "cards" }] },
-  { type = "plot", title = "Supply (V)", seconds = 60, height = 90, min_range = 1, series = [{ signal = "status.supply", node = "cards" }] },
+  { type = "plot", title = "Shaft velocity (rad/s)", seconds = 20, height = 190, min_range = 5, series = [{ signal = "velocity.velocity", node = "cards" }] },
+  { type = "plot", title = "Commanded current (A)", seconds = 20, height = 110, min_range = 0.5, series = [{ signal = "current_cmd.current", node = "cards" }] },
+  { type = "plot", title = "Measured q current (A)", seconds = 20, height = 110, min_range = 0.5, series = [{ signal = "velocity.current_q", node = "cards" }] },
 ]
 
 [[card]]
 title = "Log"
 widgets = [{ type = "log", height = 240 }]
 
-# opened by "Settings…" on a motor card, for that card's node
+# opened by the gear on a motor card, for that card's node
 [[card]]
 title = "Settings"
 popup = true
 on_open = "Read settings"
+header = [
+  { type = "button", sequence = "Read settings", label = "Read again", icon = "reset" },
+]
 widgets = [
-  { type = "ids", messages = ["command", "telemetry"] },
-  { type = "row", widgets = [
-    { type = "button", sequence = "Save & reboot" },
-    { type = "button", command = "Revert", label = "Revert changes" },
-    { type = "button", command = "Reboot" },
-    { type = "button", sequence = "Read settings", label = "Refresh" },
-    { type = "text", text = "unsaved changes: {config_pending.unsaved}", stale_ms = 86400000, stale_text = "unsaved changes: –" },
-  ] },
-  { type = "separator" },
-  { type = "grid", striped = true, rows = [
-    [ { type = "text", strong = true, text = "Board" } ],
-    [ { type = "text", text = "Node ID" },
-      { type = "text", text = "{config_active.node_id}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", sequence = "Change node ID", labels = false },
-      { type = "button", sequence = "Change node ID", label = "Set", inputs = false },
-      { type = "text", small = true, text = "after Save & reboot" } ],
-    [ { type = "text", text = "Direction" },
-      { type = "text", text = "{config_active.direction}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set invert", labels = false },
-      { type = "button", command = "Set invert", label = "Set", inputs = false },
-      { type = "text", small = true, text = "after Save & reboot" } ],
-    [ { type = "text", text = "Battery" },
-      { type = "text", text = "{param_battery_cells.value} {param_battery_type.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", sequence = "Set battery" },
-      { type = "button", sequence = "Set battery", label = "Set", inputs = false },
-      { type = "text", small = true, text = "at once" } ],
-    [ { type = "text", text = "Current limit" },
-      { type = "text", text = "{param_current_limit.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set current limit", labels = false },
-      { type = "button", command = "Set current limit", label = "Set", inputs = false },
-      { type = "text", small = true, text = "at once" } ],
-    [ { type = "text", strong = true, text = "Motor" } ],
-    [ { type = "text", text = "Pole pairs" },
-      { type = "text", text = "{param_pole_pairs.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set pole pairs", labels = false },
-      { type = "button", command = "Set pole pairs", label = "Set", inputs = false },
-      { type = "text", small = true, text = "next Start FOC; forgets the alignment" } ],
-    [ { type = "text", text = "Phase resistance" },
-      { type = "text", text = "{param_phase_resistance.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set phase resistance", labels = false },
-      { type = "button", command = "Set phase resistance", label = "Set", inputs = false },
-      { type = "text", small = true, text = "next Start FOC" } ],
-    [ { type = "text", text = "Phase inductance" },
-      { type = "text", text = "{param_phase_inductance.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set phase inductance", labels = false },
-      { type = "button", command = "Set phase inductance", label = "Set", inputs = false },
-      { type = "text", small = true, text = "next Start FOC" } ],
-    [ { type = "text", text = "Kv" },
-      { type = "text", text = "{param_motor_kv.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set Kv", labels = false },
-      { type = "button", command = "Set Kv", label = "Set", inputs = false },
-      { type = "text", small = true, text = "next Start FOC" } ],
-    [ { type = "text", strong = true, text = "Control" } ],
-    [ { type = "text", text = "Current loop P" },
-      { type = "text", text = "{param_current_p.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set current P", labels = false },
-      { type = "button", command = "Set current P", label = "Set", inputs = false },
-      { type = "text", small = true, text = "at once" } ],
-    [ { type = "text", text = "Current loop I" },
-      { type = "text", text = "{param_current_i.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set current I", labels = false },
-      { type = "button", command = "Set current I", label = "Set", inputs = false },
-      { type = "text", small = true, text = "at once" } ],
-    [ { type = "text", text = "Current filter" },
-      { type = "text", text = "{param_current_tf.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set current filter", labels = false },
-      { type = "button", command = "Set current filter", label = "Set", inputs = false },
-      { type = "text", small = true, text = "at once" } ],
-    [ { type = "text", text = "Anti-cogging" },
-      { type = "text", text = "{param_cog_comp.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set anti-cogging", labels = false },
-      { type = "button", command = "Set anti-cogging", label = "Set", inputs = false },
-      { type = "text", small = true, text = "at once" } ],
-    [ { type = "text", text = "Velocity telemetry" },
-      { type = "text", text = "{param_velocity_interval.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "inputs", command = "Set velocity interval", labels = false },
-      { type = "button", command = "Set velocity interval", label = "Set", inputs = false },
-      { type = "text", small = true, text = "at once, until the next reset" } ],
-    [ { type = "text", text = "FOC loop rate" },
-      { type = "text", text = "{param_foc_loop_hz.value}", stale_ms = 86400000, stale_text = "–" },
-      { type = "text", small = true, text = "while FOC runs; Refresh to update" } ],
-    [ { type = "text", strong = true, text = "Calibration" } ],
-    [ { type = "text", text = "Sensor alignment" },
-      { type = "text", text = "{config_active.alignment}", stale_ms = 86400000, stale_text = "–" },
-      { type = "text", text = "zero angle {config_active.zero_angle}", stale_ms = 86400000, stale_text = "" },
-      { type = "button", sequence = "Re-run alignment", label = "Re-run…" },
-      { type = "row", widgets = [
+  { type = "tabs", tabs = [
+    { title = "Board", widgets = [
+      { type = "setting", label = "Node ID", hint = "Its CAN IDs change after Save & reboot", sequence = "Change node ID" },
+      { type = "setting", label = "Direction", hint = "After Save & reboot", command = "Set invert" },
+      { type = "setting", label = "Battery", hint = "At once", sequence = "Set battery" },
+      { type = "setting", label = "Current limit", hint = "At once", command = "Set current limit" },
+      { type = "setting", label = "Velocity telemetry", hint = "At once, until the next reset", command = "Set velocity interval" },
+      { type = "setting", label = "Restart", hint = "The motor stops. Unsaved changes are lost", widgets = [{ type = "button", command = "Reboot" }] },
+    ] },
+    { title = "Motor", widgets = [
+      { type = "setting", label = "Pole pairs", hint = "From the next Start FOC. Forgets the alignment", command = "Set pole pairs" },
+      { type = "setting", label = "Phase resistance", hint = "From the next Start FOC", command = "Set phase resistance" },
+      { type = "setting", label = "Phase inductance", hint = "From the next Start FOC", command = "Set phase inductance" },
+      { type = "setting", label = "Kv", hint = "From the next Start FOC", command = "Set Kv" },
+      { type = "setting", label = "Measure them", hint = "R, L, pole pairs, Kv and the current loop. About 20 s, the motor spins", sequence = "Identify motor", apply = "Identify…", widgets = [{ type = "button", command = "Motor ID abort", label = "Abort" }] },
+    ] },
+    { title = "Control", widgets = [
+      { type = "setting", label = "Current loop P", hint = "At once", command = "Set current P" },
+      { type = "setting", label = "Current loop I", hint = "At once", command = "Set current I" },
+      { type = "setting", label = "Current filter", hint = "At once", command = "Set current filter" },
+      { type = "setting", label = "Anti-cogging", hint = "At once", command = "Set anti-cogging" },
+      { type = "setting", label = "FOC loop rate", hint = "Measured while FOC runs", text = "{param_foc_loop_hz.value}" },
+    ] },
+    { title = "Calibration", widgets = [
+      { type = "setting", label = "Sensor alignment", hint = "Zero angle {config_active.zero_angle}", text = "{config_active.alignment}" },
+      { type = "setting", label = "Align again", hint = "The motor moves", sequence = "Re-run alignment", apply = "Re-run…", widgets = [
         { type = "button", command = "Store calibration", label = "Store this boot's" },
         { type = "button", command = "Clear calibration", label = "Clear" },
-      ] } ],
-    [ { type = "text", text = "Motor identification" },
-      { type = "text", text = "" },
-      { type = "text", small = true, text = "R, L, pole pairs, Kv, current loop" },
-      { type = "button", sequence = "Identify motor", label = "Identify…" },
-      { type = "row", widgets = [
-        { type = "button", command = "Motor ID abort", label = "Abort" },
-      ] } ],
-    [ { type = "text", text = "Anti-cogging table" },
-      { type = "text", text = "" },
-      { type = "inputs", sequence = "Anti-cogging calibration", labels = false },
-      { type = "button", sequence = "Anti-cogging calibration", label = "Calibrate…", inputs = false },
-      { type = "row", widgets = [
+      ] },
+      { type = "setting", label = "Anti-cogging table", hint = "About 55 s with FOC running and the wheel free", sequence = "Anti-cogging calibration", apply = "Calibrate…" },
+      { type = "setting", label = "Stored table", hint = "Abort ends a calibration that is running", widgets = [
         { type = "button", command = "Cogging abort", label = "Abort" },
         { type = "button", command = "Cogging clear", label = "Clear table" },
-      ] } ],
+      ] },
+    ] },
   ] },
   { type = "progress" },
 ]
+footer = [
+  { type = "text", text = "Unsaved changes: {config_pending.unsaved}", stale_ms = 86400000, stale_text = "Unsaved changes: –" },
+  { type = "button", command = "Revert", label = "Revert changes" },
+  { type = "button", sequence = "Save & reboot", primary = true },
+]
 
-# opened by "Firmware…" on a motor card, for that card's node
+# opened by the download button on a motor card, for that card's node
 [[card]]
 title = "Firmware"
 popup = true
 on_open = "Info"
+header = [
+  { type = "button", sequence = "Info", label = "Read again", icon = "reset" },
+]
 widgets = [
-  { type = "ids", messages = ["command", "telemetry"] },
-  { type = "grid", striped = true, rows = [
-    [ { type = "text", text = "Board" },
-      { type = "text", text = "{model_1.chars}{model_2.chars}{model_3.chars}{model_4.chars}{model_5.chars} · board ID {board_info.board_id}", stale_ms = 86400000, stale_text = "– (press Check)" } ],
-    [ { type = "text", text = "Firmware" },
-      { type = "text", text = "{info.fw_major}.{info.fw_minor}.{info.fw_patch} · CAN protocol {info.protocol} · image {info.image_size}", stale_ms = 86400000, stale_text = "–" } ],
-    [ { type = "text", text = "CAN bootloader" },
-      { type = "text", text = "v{info.bootloader}  (0 = none: flash once over USB to install it)", stale_ms = 86400000, stale_text = "–" } ],
-    [ { type = "text", text = "State" },
-      { type = "badge", signal = "status.state", stale_ms = 600, colors = { RUNNING = "green", IDLE = "gray", FAULT = "red", BOOTLOADER = "orange" } } ],
+  { type = "setting", label = "Board", hint = "ID {board_info.board_id}", text = "{model_1.chars}{model_2.chars}{model_3.chars}{model_4.chars}{model_5.chars}" },
+  { type = "setting", label = "Firmware", hint = "Image of {info.image_size}, CAN protocol {info.protocol}", text = "{info.fw_major}.{info.fw_minor}.{info.fw_patch}" },
+  { type = "setting", label = "CAN bootloader", hint = "0 = none: flash once over USB to install it", text = "{info.bootloader}" },
+  { type = "setting", label = "State", widgets = [
+    { type = "badge", signal = "status.state", stale_ms = 600, colors = { RUNNING = "green", IDLE = "gray", FAULT = "red", BOOTLOADER = "orange" } },
   ] },
-  { type = "button", sequence = "Info", label = "Check" },
-  { type = "separator" },
-  { type = "text", strong = true, text = "Update over CAN" },
-  { type = "text", small = true, text = "Pick the update image from the firmware build: <board>-<version>.bin (not the -full one, which is for USB)." },
-  { type = "text", small = true, text = "The motor stops, the board restarts in its CAN bootloader, takes the image (~4 s CAN FD, ~8 s classic), checks it and starts it. Settings are kept." },
-  { type = "text", small = true, text = "Interrupted? The board waits in its bootloader (state BOOTLOADER): update again, or Leave bootloader to start the old firmware if it is still whole." },
-  { type = "row", widgets = [
-    { type = "button", sequence = "Update firmware", label = "Choose image and update…" },
-    { type = "button", command = "BL start firmware", label = "Leave bootloader" },
+  { type = "section", title = "Update over CAN", widgets = [
+    { type = "text", text = "Pick the image from the firmware build: <board>-<version>.bin, not the -full one, which is for USB." },
+    { type = "text", small = true, text = "The motor stops, the board restarts in its bootloader, takes the image (about 4 s with CAN FD, 8 s without), checks it and starts it. Settings are kept." },
+    { type = "text", small = true, text = "If it is interrupted, the board waits in its bootloader: update again, or leave the bootloader to start the old firmware if it is still whole." },
   ] },
   { type = "progress" },
 ]
+footer = [
+  { type = "button", command = "BL start firmware", label = "Leave bootloader" },
+  { type = "button", sequence = "Update firmware", label = "Choose image and update…", primary = true },
+]
 
 [layout]
-columns = [["Left motor", "Both", "Log"], ["Right motor", "Velocity and current"]]
-widths = [1.0, 1.0]
+columns = [["Velocity and current", "Log"], ["Both", "Left motor", "Right motor"]]
+widths = [1.1, 1.0]
